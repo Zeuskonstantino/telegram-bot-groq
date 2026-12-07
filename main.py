@@ -23,13 +23,16 @@ def keep_alive():
 keep_alive()
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("سلام! من ربات Groq هستم 🤖 سوالت رو بپرس")
+    await update.message.reply_text("سلام! من دستیار سریع هستم 🤖 با مدل gpt-oss-20b روی Groq کار می‌کنم و کاملا رایگانم. سوالت رو بپرس")
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         resp = client.chat.completions.create(
             model="openai/gpt-oss-20b",
-            messages=[{"role": "user", "content": update.message.text}],
+            messages=[
+                {"role": "system", "content": "تو دستیار سریع هستی، یه ربات تلگرامی که با مدل openai/gpt-oss-20b روی Groq کار می‌کنی و کاملا رایگانه. همیشه فارسی و کوتاه و دوستانه جواب بده. هیچ وقت نگو ChatGPT هستی."},
+                {"role": "user", "content": update.message.text}
+            ],
         )
         await update.message.reply_text(resp.choices[0].message.content)
     except Exception as e:
