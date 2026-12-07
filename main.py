@@ -8,6 +8,9 @@ from groq import Groq
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 
+# فقط تو اجازه داری
+ALLOWED_USER_ID = 116430854
+
 # این تیکه فقط برای رندره که فکر نکنه ربات خاموشه
 def keep_alive():
     port = int(os.environ.get("PORT", 10000))
@@ -23,9 +26,15 @@ def keep_alive():
 keep_alive()
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("سلام! من دستیار سریع هستم 🤖 با مدل gpt-oss-20b روی Groq کار می‌کنم و کاملا رایگانم. سوالت رو بپرس")
+    if update.effective_user.id != ALLOWED_USER_ID:
+        await update.message.reply_text("⛔ این ربات خصوصیه، فقط صاحبش می‌تونه ازش استفاده کنه.")
+        return
+    await update.message.reply_text("سلام شهرخ! من دستیار سریع هستم 🤖 با مدل gpt-oss-20b روی Groq کار می‌کنم و کاملا رایگانم. سوالت رو بپرس")
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID:
+        await update.message.reply_text("⛔ این ربات خصوصیه، فقط صاحبش می‌تونه ازش استفاده کنه.")
+        return
     try:
         resp = client.chat.completions.create(
             model="openai/gpt-oss-20b",
