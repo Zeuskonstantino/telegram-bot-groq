@@ -1,4 +1,4 @@
-import os, threading, base64, requests
+import os, threading, base64, requests, asyncio
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
@@ -113,4 +113,10 @@ app.add_handler(CommandHandler("img", chat))
 app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 app.add_handler(CallbackQueryHandler(button_click))
-app.run_polling()
+
+# --- FIX برای پایتون 3.14 ---
+if __name__ == "__main__":
+    try:
+        asyncio.set_event_loop(asyncio.new_event_loop())
+    except: pass
+    app.run_polling()
