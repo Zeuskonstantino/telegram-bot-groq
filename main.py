@@ -33,20 +33,34 @@ def get_history(context):
     return context.user_data["history"]
 
 async def gemini_image(prompt, image_bytes=None):
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key={GEMINI_KEY}"
+    # ۲ مدل رو پشت سر هم تست میکنه، اگه اولی سهمیه نداشت دومی رو میزنه
+    models = ["gemini-2.0-flash-preview-image-generation", "gemini-2.5-flash-image"]
     parts = [{"text": prompt}]
     if image_bytes:
         parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(image_bytes).decode()}})
     payload = {"contents": [{"parts": parts}], "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}}
-    r = requests.post(url, json=payload, timeout=120)
-    data = r.json()
-    try:
-        for part in data["candidates"][0]["content"]["parts"]:
-            if "inlineData" in part:
-                return base64.b64decode(part["inlineData"]["data"])
-    except Exception as e:
-        return f"ERROR: {data}"
-    return None
+    last_error = ""
+    for model in models:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_KEY}"
+            r = requests.post(url, json=payload, timeout=120)
+            data = r.json()
+            if "candidates" in data:
+                for part in data["candidates"][0]["content"]["parts"]:
+                    if "inlineData" in part:
+                        return base64.b64decode(part["inlineData"]["data"])
+            # اگه ارور سهمیه بود، برو مدل بعدی
+            err = data.get("error", {}).get("message", str(data))[:200]
+            last_error = err
+            if "429" in str(data.get("error", {}).get("code", "")) or "quota" in err.lower():
+                continue
+            return f"ERROR: {err}"
+        except Exception as e:
+            last_error = str(e)
+            continue
+    if "quota" in last_error.lower() or "429" in last_error:
+        return "⛔ سهمیه رایگان عکس امروز تموم شد شاهرخ! فردا دوباره تست کن، یا یه کلید جدید بساز."
+    return f"نشد: {last_error}"
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
@@ -62,7 +76,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("🎨 دارم میسازم...")
         img = await gemini_image(f"Generate image: {prompt}, high quality, detailed")
         if isinstance(img, bytes): await update.message.reply_photo(photo=img, caption="تموم شد شاهرخ! 🎨", reply_markup=get_keyboard())
-        else: await update.message.reply_text(f"نشد: {img}")
+        else: await update.message.reply_text(f"{img}")
         return
     try:
         history = get_history(context)
@@ -86,7 +100,7 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         img_bytes = await photo.download_as_bytearray()
         result = await gemini_image(f"Edit this image: {caption}. Keep the person's face exactly same, high quality, photorealistic", bytes(img_bytes))
         if isinstance(result, bytes): await update.message.reply_photo(photo=result, caption="تموم شد! 🎨", reply_markup=get_keyboard())
-        else: await update.message.reply_text(f"نشد: {result}")
+        else: await update.message.reply_text(f"{result}")
     except Exception as e: await update.message.reply_text(f"خطا: {e}")
 
 async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -114,7 +128,6 @@ app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 app.add_handler(CallbackQueryHandler(button_click))
 
-# --- FIX برای پایتون 3.14 ---
 if __name__ == "__main__":
     try:
         asyncio.set_event_loop(asyncio.new_event_loop())
