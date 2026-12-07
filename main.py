@@ -33,34 +33,25 @@ def get_history(context):
     return context.user_data["history"]
 
 async def gemini_image(prompt, image_bytes=None):
-    # ۲ مدل رو پشت سر هم تست میکنه، اگه اولی سهمیه نداشت دومی رو میزنه
-    models = ["gemini-2.0-flash-preview-image-generation", "gemini-2.5-flash-image"]
+    model = "gemini-2.5-flash-image"
     parts = [{"text": prompt}]
     if image_bytes:
         parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(image_bytes).decode()}})
     payload = {"contents": [{"parts": parts}], "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}}
-    last_error = ""
-    for model in models:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_KEY}"
-            r = requests.post(url, json=payload, timeout=120)
-            data = r.json()
-            if "candidates" in data:
-                for part in data["candidates"][0]["content"]["parts"]:
-                    if "inlineData" in part:
-                        return base64.b64decode(part["inlineData"]["data"])
-            # اگه ارور سهمیه بود، برو مدل بعدی
-            err = data.get("error", {}).get("message", str(data))[:200]
-            last_error = err
-            if "429" in str(data.get("error", {}).get("code", "")) or "quota" in err.lower():
-                continue
-            return f"ERROR: {err}"
-        except Exception as e:
-            last_error = str(e)
-            continue
-    if "quota" in last_error.lower() or "429" in last_error:
-        return "⛔ سهمیه رایگان عکس امروز تموم شد شاهرخ! فردا دوباره تست کن، یا یه کلید جدید بساز."
-    return f"نشد: {last_error}"
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_KEY}"
+        r = requests.post(url, json=payload, timeout=120)
+        data = r.json()
+        if "candidates" in data:
+            for part in data["candidates"][0]["content"]["parts"]:
+                if "inlineData" in part:
+                    return base64.b64decode(part["inlineData"]["data"])
+        err = data.get("error", {}).get("message", str(data))[:300]
+        if "quota" in err.lower() or "429" in err:
+            return "⛔ سهمیه امروز تموم شد شاهرخ! فردا دوباره تست کن."
+        return f"نشد: {err}"
+    except Exception as e:
+        return f"خطا: {e}"
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
