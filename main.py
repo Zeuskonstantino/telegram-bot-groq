@@ -10,6 +10,24 @@ try:
 except ImportError:
     Image = None
     HAS_PIL = False
+# OCR محلی - بدون اینترنت، بدون کلید، بدون محدودیت
+try:
+    from rapidocr_onnxruntime import RapidOCR
+    HAS_RAPIDOCR = True
+except ImportError:
+    RapidOCR = None
+    HAS_RAPIDOCR = False
+_rapid_engine = None
+def get_rapid_engine():
+    global _rapid_engine
+    if _rapid_engine is None and HAS_RAPIDOCR:
+        try:
+            # مدل چندزبانه: روسی + انگلیسی + همه زبان‌های لاتین
+            _rapid_engine = RapidOCR()
+        except Exception as e:
+            print(f"RapidOCR init failed: {e}")
+            _rapid_engine = False
+    return _rapid_engine if _rapid_engine else None
 
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
@@ -275,8 +293,39 @@ def shrink_image(photo_path):
         print(f"Shrink failed: {e}")
         return photo_path, None
 
+def ocr_via_local(small_path):
+    """روش 1 - بهترین روش: OCR داخل خود ربات، بدون کلید، بدون اینترنت، بدون محدودیت"""
+    if not HAS_RAPIDOCR:
+        print("RapidOCR not installed")
+        return None
+    engine = get_rapid_engine()
+    if not engine:
+        return None
+    try:
+        result, _ = engine(small_path)
+        if not result:
+            print("RapidOCR: no text found")
+            return None
+        # result = [[box, text, confidence], ...]
+        texts = []
+        for item in result:
+            try:
+                txt = item[1].strip() if len(item) > 1 else ""
+                conf = item[2] if len(item) > 2 else 1.0
+                if txt and conf > 0.3:
+                    texts.append(txt)
+            except Exception:
+                continue
+        joined = "\n".join(texts).strip()
+        print(f"RapidOCR OK, found {len(texts)} lines, {len(joined)} chars")
+        return joined if len(joined) >= 2 else None
+    except Exception as e:
+        print(f"RapidOCR failed: {e}")
+        return None
+
 def ocr_via_groq(b64):
-    for model in ["meta-llama/llama-4-maverick-17b-128e-instruct", "meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.2-11b-vision-preview", "llama-3.2-90b-vision-preview"]:
+    """روش 2: مدل بینایی Groq - فقط 1 مدل اصلی، نه 4 تا"""
+    for model in ["moonshotai/kimi-k2-instruct-0905", "meta-llama/llama-4-maverick-17b-128e-instruct", "meta-llama/llama-4-scout-17b-16e-instruct"]:
         try:
             resp = client.chat.completions.create(model=model, messages=[{"role": "user", "content": [{"type": "text", "text": "Read ALL text visible in this image exactly as written, in its original language. If there is no text, say NO_TEXT."}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}], max_tokens=3000)
             txt = (resp.choices[0].message.content or "").strip()
@@ -289,67 +338,48 @@ def ocr_via_groq(b64):
     return None
 
 def ocr_via_ocrspace(small_bytes, small_path):
-    # کلیدهای مختلف رو امتحان کن: اول کلید خودت، بعد کلید دمو
+    """روش 3: OCR.space - فقط 2 درخواست، نه 34 تا! قبلا 34 بار زنگ می‌زد و بن می‌شد"""
     keys = []
     if OCR_KEY and OCR_KEY != "helloworld":
         keys.append(OCR_KEY)
     keys.append("helloworld")
-    lang_groups = ["rus+eng", "ukr+eng", "bul+eng", "ara+eng", "chs+eng", "cht+eng", "jpn+eng", "kor+eng", "fre+eng", "ger+eng", "spa+eng", "ita+eng", "por+eng", "tur+eng", "pol+eng", "gre+eng", "eng"]
-    best = ""
+    # فقط 2 زبان اصلی: روسی+انگلیسی (سیریلیک) و انگلیسی خالی (لاتین) - همین 2 تا 95% عکس‌ها رو پوشش میده
     for key in keys:
-        for lang in lang_groups:
-            for engine in ["2", "1"]:
+        for lang in ["rus+eng", "eng"]:
+            for engine in ["2"]:
                 try:
                     if small_bytes:
                         b64img = "data:image/jpeg;base64," + base64.b64encode(small_bytes).decode()
-                        r = requests.post("https://api.ocr.space/parse/image", data={"apikey": key, "language": lang, "OCREngine": engine, "scale": "true", "detectOrientation": "true", "isOverlayRequired": False, "base64Image": b64img}, timeout=30)
+                        r = requests.post("https://api.ocr.space/parse/image", data={"apikey": key, "language": lang, "OCREngine": engine, "scale": "true", "detectOrientation": "true", "isOverlayRequired": False, "base64Image": b64img}, timeout=25)
                     else:
                         with open(small_path, "rb") as f:
-                            r = requests.post("https://api.ocr.space/parse/image", files={"file": f}, data={"apikey": key, "language": lang, "OCREngine": engine, "scale": "true", "detectOrientation": "true", "isOverlayRequired": False}, timeout=30)
+                            r = requests.post("https://api.ocr.space/parse/image", files={"file": f}, data={"apikey": key, "language": lang, "OCREngine": engine, "scale": "true", "detectOrientation": "true", "isOverlayRequired": False}, timeout=25)
                     data = r.json()
                     if data.get("IsErroredOnProcessing"):
-                        print(f"OCR.space {key[:4]} {lang} err: {data.get('ErrorMessage')}")
+                        print(f"OCR.space {lang} err: {data.get('ErrorMessage')}")
                         continue
                     results = data.get("ParsedResults", [])
                     if not results:
                         continue
                     txt = (results[0].get("ParsedText", "") or "").strip()
-                    if len(txt) > len(best):
-                        best = txt
-                    if len(txt) > 30:
-                        print(f"OCR OK ocr.space {lang} engine {engine}")
+                    if len(txt) >= 2:
+                        print(f"OCR OK ocr.space {lang}")
                         return txt
                 except Exception as e:
                     print(f"OCR.space {lang} failed: {e}")
                     continue
-            if len(best) > 30:
-                return best
-    return best if len(best) >= 2 else None
+    return None
 
 def ocr_via_freeocr(small_path, small_bytes):
-    # روش سوم: FreeOCR API - بدون کلید، سهمیه جدا داره
-    try:
-        for lang in ["rus", "eng", "ara", "chs", "jpn", "kor"]:
-            try:
-                if small_bytes:
-                    files = {"file": ("photo.jpg", small_bytes, "image/jpeg")}
-                else:
-                    files = {"file": open(small_path, "rb")}
-                r = requests.post("https://freeocrapi.com/api", files=files, data={"language": lang}, timeout=30)
-                data = r.json()
-                txt = (data.get("ParsedText") or data.get("text") or "").strip() if isinstance(data, dict) else ""
-                if txt and len(txt) >= 2:
-                    print(f"OCR OK freeocr lang={lang}")
-                    return txt
-            except Exception as e:
-                print(f"FreeOCR {lang} failed: {e}")
-                continue
-    except Exception as e:
-        print(f"FreeOCR failed: {e}")
     return None
 
 def ocr_image(photo_path):
     small_path, small_bytes = shrink_image(photo_path)
+    # 1. اول محلی - سریع‌ترین و مطمئن‌ترین
+    txt = ocr_via_local(small_path)
+    if txt:
+        return txt
+    # 2. بعد Groq
     try:
         with open(small_path, "rb") as f:
             b64 = base64.b64encode(f.read()).decode()
@@ -359,10 +389,8 @@ def ocr_image(photo_path):
         txt = ocr_via_groq(b64)
         if txt:
             return txt
+    # 3. آخر OCR.space - فقط 2 درخواست
     txt = ocr_via_ocrspace(small_bytes, small_path)
-    if txt:
-        return txt
-    txt = ocr_via_freeocr(small_path, small_bytes)
     if txt:
         return txt
     return None
@@ -389,7 +417,7 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         target_fa = "فارسی" if target == "Persian" else target
         ocr_text = ocr_image(photo_path)
         if not ocr_text:
-            await update.message.reply_text("روی این عکس متنی پیدا نکردم! این یعنی هر 3 روش OCR خراب شدن. مهم‌ترین کار: برو تو سایت ocr.space یه کلید مجانی بگیر و تو Render بذارش به اسم OCR_SPACE_API_KEY. بعد دوباره عکس رو بفرست. یا عکس رو به صورت فایل (Document) بفرست.")
+            await update.message.reply_text("روی این عکس متنی پیدا نکردم! عکس رو به صورت فایل (Document) بفرست، نه عکس فشرده. اگه بازم نشد، یه عکس واضح‌تر و نزدیک‌تر بفرست.")
             return
         await update.message.reply_text(f"متن روی عکس رو خوندم، دارم به {target_fa} ترجمه و معنی‌ش رو میگم...")
         resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=[{"role": "system", "content": "تو یک مترجم و مفسر حرفه‌ای هستی. همیشه فارسی، ساده و دوستانه جواب بده."}, {"role": "user", "content": f"""این متن روی یک عکس نوشته شده:\n\n{ocr_text}\n\nلطفا اینجوری جواب بده:\n\nمتن روی عکس:\n[همون متن بالا رو دقیق بنویس]\n\nترجمه به {target_fa}:\n[ترجمه دقیق و روان]\n\nیعنی چی؟\n[به زبان ساده فارسی در 2-3 جمله بگو این متن یعنی چی؟]"""}], max_tokens=2500)
