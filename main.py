@@ -110,39 +110,49 @@ CITIES = {
 WEATHER_CODES = {0:"آسمون صاف",1:"کمی ابری",2:"نیمه ابری",3:"ابری",45:"مه",51:"نم‌نم بارون",55:"بارون",61:"بارون خفیف",63:"بارون",65:"بارون شدید",71:"برف خفیف",73:"برف",75:"برف شدید",80:"رگبار",95:"رعد و برق",99:"رعد و برق با تگرگ"}
 
 def extract_city_name(text):
-    """اسم شهر رو از جمله دربیار: 'هوای فردا لندن چطوره؟' -> 'لندن'"""
+    """اسم شهر رو از جمله دربیار"""
+    import re as _re
     t = text or ""
-    # کلمات هواشناسی رو حذف کن
-    for w in ["وضعیت", "آب و هوا", "آب‌وهوا", "آب و هوای", "هوای", "هوا", "چطوریه", "چطوره", "چطور", "چیه", "چجوریه", "فردا", "پس فردا", "پس‌فردا", "امروز", "پیش‌بینی", "پیشبینی", "weather", "tomorrow", "today", "forecast", "؟", "?", ":", "می خواستم بدونم که", "میخواستم بدونم", "میخوام بدونم", "بدونم", "می خواستم", "لطفا", "لطفاً", "بگو", "بده", "رو", "در", "به", "از", "که", "و"]:
-        t = t.replace(w, " ")
-    t = " ".join(t.split()).strip()
-    return t if t else "تهران"
+    for phrase in ["آب و هوا", "آب‌وهوا", "آب و هوای", "وضعیت هوا", "می خواستم بدونم که", "میخواستم بدونم", "میخوام بدونم", "پیش‌بینی هوا", "پیشبینی هوا"]:
+        t = t.replace(phrase, " ")
+    t = _re.sub(r"[؟?.,!:؛]", " ", t)
+    stop = {"وضعیت", "هوای", "هوا", "چطوریه", "چطوره", "چطور", "چیه", "چجوریه", "فردا", "پس", "امروز", "پیش‌بینی", "پیشبینی", "weather", "tomorrow", "today", "forecast", "می", "خواستم", "بدونم", "که", "لطفا", "لطفاً", "بگو", "بده", "رو", "در", "به", "از", "شهر", "شهری", "city"}
+    words = [w for w in t.split() if w not in stop]
+    if not words:
+        return "تهران"
+    return words[-1]
+
+FA_CITY_ALIASES = {"آلماتی": "Almaty", "آلماتي": "Almaty", "الماتی": "Almaty", "استانبول": "Istanbul", "دبی": "Dubai", "دبى": "Dubai", "لندن": "London", "پاریس": "Paris", "برلین": "Berlin", "مسکو": "Moscow", "توکیو": "Tokyo", "نیویورک": "New York", "پکن": "Beijing", "دهلی": "Delhi", "باکو": "Baku", "تفلیس": "Tbilisi", "ایروان": "Yerevan", "دوشنبه": "Dushanbe", "تاشکند": "Tashkent", "بیشکک": "Bishkek", "عشق‌آباد": "Ashgabat"}
 
 def geocode_city(city_name):
-    """هر شهری تو دنیا رو با اسمش پیدا کن - فارسی یا انگلیسی"""
-    try:
-        r = requests.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": city_name, "count": 1, "language": "fa", "format": "json"}, timeout=10)
-        data = r.json()
-        results = data.get("results", [])
-        if not results:
-            # یه بار دیگه با انگلیسی امتحان کن
-            r = requests.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": city_name, "count": 1, "language": "en", "format": "json"}, timeout=10)
-            results = r.json().get("results", [])
-        if not results:
-            return None
-        first = results[0]
-        name = first.get("name", city_name)
-        country = first.get("country", "")
-        admin = first.get("admin1", "")
-        display = name
-        if admin and admin != name:
-            display += f" ({admin})"
-        if country:
-            display += f" - {country}"
-        return {"lat": first["latitude"], "lon": first["longitude"], "display": display}
-    except Exception as e:
-        print(f"Geocode error for {city_name}: {e}")
-        return None
+    """هر شهری تو دنیا رو با اسمش پیدا کن"""
+    candidates = [city_name]
+    if city_name in FA_CITY_ALIASES:
+        candidates.insert(0, FA_CITY_ALIASES[city_name])
+    # اگه اسم دو کلمه‌ای بود، تک‌تکش هم امتحان کن
+    for part in str(city_name).split():
+        if part not in candidates:
+            candidates.append(part)
+    for cand in candidates:
+        for lang in ["fa", "en"]:
+            try:
+                r = requests.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": cand, "count": 1, "language": lang, "format": "json"}, timeout=10)
+                results = r.json().get("results", [])
+                if results:
+                    first = results[0]
+                    name = first.get("name", cand)
+                    country = first.get("country", "")
+                    admin = first.get("admin1", "")
+                    display = name
+                    if admin and admin != name:
+                        display += f" ({admin})"
+                    if country:
+                        display += f" - {country}"
+                    return {"lat": first["latitude"], "lon": first["longitude"], "display": display}
+            except Exception as e:
+                print(f"Geocode error for {cand}: {e}")
+                continue
+    return None
 
 def get_weather(text):
     is_tomorrow = "فردا" in text or "tomorrow" in text
@@ -170,7 +180,7 @@ def get_weather(text):
             display = "تهران"
             lat, lon = CITIES["تهران"]
     try:
-        r = requests.get("https://api.open-meteo.com/v1/forecast", params={"latitude": lat, "longitude": lon, "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,weathercode,windspeed_10m_max", "timezone": "auto", "forecast_days": 3}, timeout=10)
+        r = requests.get("https://api.open-meteo.com/v1/forecast", params={"latitude": lat, "longitude": lon, "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code,wind_speed_10m_max", "timezone": "auto", "forecast_days": 3}, timeout=10)
         data = r.json()
         daily = data.get("daily", {})
         if is_day_after:
@@ -185,8 +195,10 @@ def get_weather(text):
         dates = daily.get("time", [])
         if len(dates) <= idx:
             return None
-        desc = WEATHER_CODES.get(daily["weathercode"][idx], "متغیر")
-        return f"هواي {day_label} {display} ({dates[idx]}):\n\n{desc}\nدما: {daily['temperature_2m_min'][idx]} تا {daily['temperature_2m_max'][idx]} درجه\nبارش: {daily['precipitation_sum'][idx]} ميلي‌متر\nباد: {daily['windspeed_10m_max'][idx]} کيلومتر بر ساعت"
+        wcode = daily.get("weather_code") or daily.get("weathercode") or []
+        desc = WEATHER_CODES.get(wcode[idx] if len(wcode) > idx else -1, "متغیر")
+        wind_list = daily.get("wind_speed_10m_max") or daily.get("windspeed_10m_max") or [0]
+        return f"هواي {day_label} {display} ({dates[idx]}):\n\n{desc}\nدما: {daily['temperature_2m_min'][idx]} تا {daily['temperature_2m_max'][idx]} درجه\nبارش: {daily['precipitation_sum'][idx]} ميلي‌متر\nباد: {wind_list[idx]} کيلومتر بر ساعت"
     except Exception as e:
         print(f"Weather error: {e}")
         return None
