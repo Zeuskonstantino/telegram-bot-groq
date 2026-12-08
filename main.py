@@ -32,12 +32,10 @@ ANALYZE_PROMPT = """تو یک تحلیلگر حرفه‌ای و بی‌طرف ه
 
 فارسی و واضح بنویس. الکی طولانی نکن."""
 
-# --- این تابع جدیده: پیام طولانی رو تکه تکه میفرسته ---
 async def send_long(message_obj, text, reply_markup=None):
     if len(text) <= 4000:
         await message_obj.reply_text(text, reply_markup=reply_markup)
         return
-    # تکه تکه کردن
     parts = []
     while len(text) > 4000:
         cut = text[:4000].rfind("\n")
@@ -55,12 +53,29 @@ def fetch_url_text(url):
         r = requests.get(url, headers=headers, timeout=20)
         r.raise_for_status()
         soup = BeautifulSoup(r.text, "html.parser")
+        # --- پیدا کردن اسم آهنگ / نرم افزار ---
+        title = soup.title.string.strip() if soup.title and soup.title.string else ""
+        # --- پیدا کردن لینک های دانلود ---
+        download_links = []
+        for a in soup.find_all("a", href=True):
+            href = a["href"]
+            if any(ext in href.lower() for ext in [".mp3", ".flac", ".zip", ".rar", ".exe", ".apk", ".dmg", "download", "dl."]):
+                if href.startswith("http"):
+                    download_links.append(href)
+                elif href.startswith("/"):
+                    from urllib.parse import urljoin
+                    download_links.append(urljoin(url, href))
+        download_links = list(dict.fromkeys(download_links))[:5]  # فقط 5 تا اول
+
         for tag in soup(["script", "style", "nav", "footer", "header"]):
             tag.decompose()
         text = soup.get_text(separator="\n")
         lines = [l.strip() for l in text.splitlines() if l.strip()]
         clean = "\n".join(lines)
-        return clean[:12000]
+        result = f"عنوان صفحه: {title}\n\n" + clean[:10000]
+        if download_links:
+            result += "\n\n[لینک های دانلود پیدا شده]:\n" + "\n".join(download_links)
+        return result
     except Exception as e:
         return f"نتونستم سایت رو باز کنم: {e}"
 
@@ -79,21 +94,20 @@ def get_history(context):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
-    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا میتونم لینک رو تحلیل کنم! 🔍\nکافیه بگی: تحلیل کن + لینک")
+    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nلینک آهنگ / نرم افزار هم بدی، اسمش و لینک دانلودش رو پیدا میکنم! 🎵📥\nکافیه بگی: تحلیل کن + لینک")
 
-async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ALLOWED_USER_ID: return
-    text = update.message.text
+async def process_text(text, update, context):
     try:
         urls = re.findall(r'https?://[^\s]+', text)
         extra = ""
         is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
+        is_music = any(k in text for k in ["آهنگ", "موزیک", "ترانه", "music", "song", "دانلود"])
         
         if urls:
-            await update.message.reply_text("صبر کن دارم لینک رو میخونم و تحلیل میکنم... ⏳🔍")
+            await update.message.reply_text("صبر کن دارم لینک رو میخونم... ⏳🔍")
             page_text = fetch_url_text(urls[0])
             if is_analyze:
-                extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nدستور: این سایت رو با دستورالعمل تحلیلگر تحلیل کن."
+                extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nدستور: این سایت رو با دستورالعمل تحلیلگر تحلیل کن. اگه آهنگه، اسم آهنگ و خواننده رو پیدا کن. اگه لینک دانلود داره، نشونش بده."
                 messages = [{"role": "system", "content": ANALYZE_PROMPT}, {"role": "user", "content": extra}]
                 resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages)
                 ans = resp.choices[0].message.content
@@ -101,6 +115,13 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 history.append({"role": "user", "content": text})
                 history.append({"role": "assistant", "content": ans})
                 context.user_data["last_q"] = text; context.user_data["last_a"] = ans
+                await send_long(update.message, ans, reply_markup=get_keyboard())
+                return
+            elif is_music:
+                extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nدستور: این لینک آهنگ / فایله. اسم آهنگ، خواننده، و لینک دانلودش رو پیدا کن و به شاهرخ بده. اگه لینک دانلود مستقیم پیدا کردی، حتما بفرستش."
+                messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": extra}]
+                resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages)
+                ans = resp.choices[0].message.content
                 await send_long(update.message, ans, reply_markup=get_keyboard())
                 return
             else:
@@ -117,6 +138,36 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["last_q"] = text; context.user_data["last_a"] = ans
         await send_long(update.message, ans, reply_markup=get_keyboard())
     except Exception as e: await update.message.reply_text(f"خطا: {e}")
+
+async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    await process_text(update.message.text, update, context)
+
+# --- این قسمت جدیده: فهمیدن ویس ---
+async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        await update.message.reply_text("دارم به ویسِت گوش میدم... 🎧")
+        voice = update.message.voice
+        file = await context.bot.get_file(voice.file_id)
+        file_path = "voice.ogg"
+        await file.download_to_drive(file_path)
+        # تبدیل ویس به متن با Groq Whisper - رایگان
+        with open(file_path, "rb") as f:
+            transcription = client.audio.transcriptions.create(
+                file=(file_path, f.read()),
+                model="whisper-large-v3",
+                language="fa",
+                response_format="text"
+            )
+        text = transcription if isinstance(transcription, str) else transcription.text
+        await update.message.reply_text(f"🎤 شنیدم گفتی: {text}")
+        # حالا مثل یه پیام متنی جوابش بده
+        await process_text(text, update, context)
+        try: os.remove(file_path)
+        except: pass
+    except Exception as e:
+        await update.message.reply_text(f"خطا در ویس: {e}")
 
 async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
@@ -139,6 +190,7 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
 app = Application.builder().token(TOKEN).build()
 app.add_handler(CommandHandler("start", start))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
+app.add_handler(MessageHandler(filters.VOICE, voice_handler))
 app.add_handler(CallbackQueryHandler(button_click))
 
 if __name__ == "__main__":
