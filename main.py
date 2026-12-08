@@ -184,7 +184,7 @@ def get_history(context):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
-    await update.message.reply_text("سلام شاهرخ! \nحافظه فعاله!\nويس هم ميفهمم!\nعکس بفرست، بهت ميگم روش چي نوشته و يعني چي! \nمثلا عکس يه تابلو رو بفرست 😊")
+    await update.message.reply_text("سلام شاهرخ! حافظه فعاله! ويس هم ميفهمم! عکس به هر زباني بفرست - روسي، چيني، ژاپني، عربي، ترکي، فرانسوي... همه رو ميخونم و به فارسي ميگم يعني چي!")
 
 async def do_translate(text_to_translate, target, update, context):
     resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=[{"role": "system", "content": TRANSLATE_PROMPT}, {"role": "user", "content": f"Translate this text to {target}. Only output the translation:\n\n{text_to_translate}"}])
@@ -297,52 +297,107 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # روش 1: مدل بینایی Groq (چند مدل رو امتحان می‌کنه)
 # روش 2: اگه Groq نشد، OCR رایگان (ocr.space) - بدون کلید، برای روسی و انگلیسی و همه زبان‌ها
 def ocr_image(photo_path):
-    # تلاش 1: Groq Vision - چند مدل مختلف
+    """
+    OCR جهانی: عکس به هر زبانی که باشه رو می‌خونه
+    - روسی، انگلیسی، عربی، فارسی، ترکی، فرانسوی، آلمانی، اسپانیایی، ایتالیایی
+    - چینی، ژاپنی، کره‌ای، اوکراینی، بلغاری، یونانی، لهستانی، هلندی و...
+    """
+    # --- تلاش 1: مدل‌های بینایی Groq (خودشون زبان رو تشخیص میدن، به زبان نیاز ندارن) ---
     try:
         with open(photo_path, "rb") as f:
             b64 = base64.b64encode(f.read()).decode()
-    except Exception as e:
+    except Exception:
         return None
     vision_models = [
         "meta-llama/llama-4-maverick-17b-128e-instruct",
         "llama-3.2-11b-vision-preview",
         "llama-3.2-90b-vision-preview",
     ]
-    prompt = "Read ALL text visible in this image exactly as written, in its original language. If there is no text, say NO_TEXT. Do not explain, just output the text."
+    prompt = "Read ALL text visible in this image exactly as written, in its original language. Keep every line. If there is no text, say NO_TEXT. Do not explain, just output the text."
     for model in vision_models:
         try:
             resp = client.chat.completions.create(
                 model=model,
                 messages=[{"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}],
-                max_tokens=2000
+                max_tokens=3000
             )
             txt = (resp.choices[0].message.content or "").strip()
             if txt and txt != "NO_TEXT" and len(txt) >= 2:
-                print(f"OCR OK with {model}")
+                print(f"OCR OK with vision {model}")
                 return txt
         except Exception as e:
-            print(f"Vision model {model} failed: {e}")
+            print(f"Vision {model} failed: {e}")
             continue
-    # تلاش 2: OCR.Space - رایگان، بدون کلید
-    try:
-        with open(photo_path, "rb") as f:
-            r = requests.post("https://api.ocr.space/parse/image", files={"file": f}, data={"apikey": "helloworld", "language": "rus+eng+ara+tur+fre+ger+spa+ita+chi_sim+jpn+kor+per", "OCREngine": "2", "isOverlayRequired": False}, timeout=30)
-        data = r.json()
-        results = data.get("ParsedResults", [])
-        if results:
-            txt = results[0].get("ParsedText", "").strip()
-            if txt and len(txt) >= 2:
-                print("OCR OK with ocr.space")
-                return txt
-    except Exception as e:
-        print(f"OCR.space failed: {e}")
+
+    # --- تلاش 2: OCR.space - همه زبان‌های دنیا، دونه دونه امتحان می‌کنه ---
+    # فقط کدهای معتبر OCR.space - هر کد اشتباه کل درخواست رو خراب می‌کنه
+    # گروه‌بندی بر اساس خط/الفبا:
+    lang_groups = [
+        "rus+eng",      # روسی + اوکراینی + بلغاری (سیریلیک)
+        "ukr+eng",      # اوکراینی
+        "bul+eng",      # بلغاری
+        "ara+eng",      # عربی + فارسی + اردو (عربی)
+        "chs+eng",      # چینی ساده
+        "cht+eng",      # چینی سنتی
+        "jpn+eng",      # ژاپنی
+        "kor+eng",      # کره‌ای
+        "fre+eng",      # فرانسوی
+        "ger+eng",      # آلمانی
+        "spa+eng",      # اسپانیایی
+        "ita+eng",      # ایتالیایی
+        "por+eng",      # پرتغالی
+        "tur+eng",      # ترکی
+        "pol+eng",      # لهستانی
+        "gre+eng",      # یونانی
+        "hun+eng",      # مجارستانی
+        "cze+eng",      # چکی
+        "dan+eng",      # دانمارکی
+        "dut+eng",      # هلندی
+        "fin+eng",      # فنلاندی
+        "swe+eng",      # سوئدی
+        "hrv+eng",      # کرواتی
+        "slv+eng",      # اسلوونیایی
+        "eng",          # انگلیسی خالی - برای همه زبان‌های لاتین
+    ]
+    best_text = ""
+    for lang in lang_groups:
+        for engine in ["2", "1"]:
+            try:
+                with open(photo_path, "rb") as f:
+                    r = requests.post(
+                        "https://api.ocr.space/parse/image",
+                        files={"file": f},
+                        data={"apikey": "helloworld", "language": lang, "OCREngine": engine, "scale": "true", "isOverlayRequired": False},
+                        timeout=30
+                    )
+                data = r.json()
+                if data.get("IsErroredOnProcessing"):
+                    continue
+                results = data.get("ParsedResults", [])
+                if not results:
+                    continue
+                txt = (results[0].get("ParsedText", "") or "").strip()
+                # بهترین متن = طولانی‌ترین متن پیدا شده
+                if len(txt) > len(best_text):
+                    best_text = txt
+                    print(f"OCR.space best so far lang={lang} engine={engine} len={len(txt)}")
+                # اگه متن خیلی خوب پیدا شد، دیگه ادامه نده
+                if len(txt) > 30:
+                    return txt
+            except Exception as e:
+                print(f"OCR.space {lang} engine {engine} failed: {e}")
+                continue
+        if len(best_text) > 30:
+            return best_text
+    if len(best_text) >= 2:
+        return best_text
     return None
 
 async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
     try:
         caption = (update.message.caption or "").strip()
-        await update.message.reply_text("دارم عکس رو می‌خونم و معنیش رو بهت میگم... 🖼️👀")
+        await update.message.reply_text("دارم عکس رو به هر زبانی که باشه می‌خونم و معنیش رو به فارسی میگم... 🖼️🌍👀")
         photo = update.message.photo[-1]
         file = await context.bot.get_file(photo.file_id)
         photo_path = "photo.jpg"
