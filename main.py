@@ -388,7 +388,16 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text(new_a, reply_markup=get_keyboard())
     except Exception as e: await q.edit_message_text(f"خطا: {e}")
 
+async def on_error(update, context):
+    # ارور Conflict یعنی نسخه قدیمی هنوز خاموش نشده - طبیعیه، نذار لاگ رو پر کنه
+    err = str(context.error)
+    if "Conflict" in err or "terminated by other" in err:
+        print("Conflict: نسخه قدیمی هنوز روشنه، صبر میکنم تا بمیره...")
+        return
+    print(f"Bot error: {err}")
+
 app = Application.builder().token(TOKEN).build()
+app.add_error_handler(on_error)
 app.add_handler(CommandHandler("start", start))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 app.add_handler(MessageHandler(filters.VOICE, voice_handler))
@@ -399,4 +408,13 @@ if __name__ == "__main__":
     try:
         asyncio.set_event_loop(asyncio.new_event_loop())
     except: pass
-    app.run_polling(drop_pending_updates=True, allowed_updates=["message", "callback_query"])
+    # اول وبهوک قدیمی رو پاک کن تا هیچ جای دیگه‌ای ربات رو نگیره
+    import asyncio as _aio
+    try:
+        _loop = _aio.new_event_loop()
+        _aio.set_event_loop(_loop)
+        _loop.run_until_complete(app.bot.delete_webhook(drop_pending_updates=True))
+        _loop.close()
+    except Exception as e:
+        print(f"delete_webhook: {e}")
+    app.run_polling(drop_pending_updates=True, allowed_updates=["message", "callback_query"], poll_interval=2.0, timeout=30)
