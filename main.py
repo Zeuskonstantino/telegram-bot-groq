@@ -1,4 +1,4 @@
-import os, threading, asyncio, re, requests, time, json, datetime
+import os, threading, asyncio, re, requests, time, json, base64
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from bs4 import BeautifulSoup
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -20,7 +20,19 @@ keep_alive()
 
 SYSTEM_PROMPT = "تو دستیار سریع هستی، ربات تلگرامی شاهرخ، با مدل openai/gpt-oss-20b روی Groq. همیشه فارسی، کوتاه و دوستانه جواب بده. صاحب تو شاهرخ هست. هیچ وقت نگو ChatGPT هستی."
 
-# --- ترجمه: فارسی <-> همه زبان‌های زنده دنیا ---
+ANALYZE_PROMPT = """تو یک تحلیلگر حرفهای و بیطرف هستی. متن یک سایت رو بهت دادم.
+اون رو عمیق تحلیل کن ولی خلاصه و مفید. حداکثر 2500 کاراکتر بنویس. اینجوری جواب بده:
+
+📌 خلاصه: این چیه؟
+✅ مزایا (2-3 مورد)
+❌ معایب (2-3 مورد)
+⚠ ریسک: کلاهبرداری؟ ویروس؟ دزدی اطلاعات؟
+⭐ امتیاز از 10
+🎯 نتیجه: بخرم یا نه؟ چرا؟
+
+فارسی و واضح بنویس. الکی طولانی نکن."""
+
+# --- ترجمه ---
 TRANSLATE_PROMPT = """تو یک مترجم حرفه‌ای هستی. فقط ترجمه کن، هیچ توضیح اضافه نده، هیچ چت نکن.
 متن رو دقیق، روان و طبیعی ترجمه کن. اسم‌ها، لحن و معنی رو حفظ کن.
 فقط خود ترجمه رو بنویس."""
@@ -49,55 +61,44 @@ LANGS = {
     "اوکراینی": "Ukrainian", "رومانیایی": "Romanian", "مجارستانی": "Hungarian",
     "چکی": "Czech", "اسلواکی": "Slovak", "کرواتی": "Croatian", "صربی": "Serbian",
     "بلغاری": "Bulgarian", "ارمنی": "Armenian", "گرجی": "Georgian",
-    "لاتی": "Latin", "لاتین": "Latin", "عربی مصری": "Egyptian Arabic",
+    "لاتی": "Latin", "لاتین": "Latin",
 }
 
 def detect_translate(text):
-    # برمی‌گردونه (زبان مقصد, متن برای ترجمه) یا None
-    t = text.strip()
+    t = (text or "").strip()
     low = t.lower()
-    # حالت 1: ترجمه کن به انگلیسی: متن
-    # حالت 2: به انگلیسی ترجمه کن متن
-    # حالت 3: اینو به فرانسوی ترجمه کن
     if "ترجمه" not in t and "translate" not in low:
         return None
-    # زبان مقصد رو پیدا کن
     target = None
     for fa, en in LANGS.items():
         if fa in t or fa.lower() in low:
             target = en
             break
     if not target:
-        # اگه زبان نگفت، پیش‌فرض: اگه فارسی بود -> انگلیسی، اگه انگلیسی بود -> فارسی
         has_fa = any("\u0600" <= ch <= "\u06FF" for ch in t)
         target = "English" if has_fa else "Persian"
-    # متن رو تمیز کن: کلمه ترجمه و زبان رو حذف کن
     clean = t
     for w in ["ترجمه کن", "ترجمه", "translate", "اینو", "این رو", "این", "به", "کن", ":", "؟", "?", "لطفا", "لطفاً"]:
         clean = clean.replace(w, " ")
-    # اسم زبان رو هم حذف کن
     for fa in LANGS:
         clean = clean.replace(fa, " ")
         clean = clean.replace(fa.lower(), " ")
     clean = " ".join(clean.split()).strip()
     if len(clean) < 2:
-        return None
+        # فقط گفته "ترجمه کن" بدون متن - برای عکس کاربرد داره
+        return (target, "")
     return (target, clean)
 
-ANALYZE_PROMPT = """تو یک تحلیلگر حرفهای و بیطرف هستی. متن یک سایت رو بهت دادم.
-اون رو عمیق تحلیل کن ولی خلاصه و مفید. حداکثر 2500 کاراکتر بنویس. اینجوری جواب بده:
+def get_target_lang_from_caption(caption):
+    # از کپشن عکس زبان مقصد رو پیدا کن
+    if not caption:
+        return None
+    for fa, en in LANGS.items():
+        if fa in caption:
+            return en
+    return None
 
-📌 خلاصه: این چیه؟
-✅ مزایا (2-3 مورد)
-❌ معایب (2-3 مورد)
-⚠ ریسک: کلاهبرداری؟ ویروس؟ دزدی اطلاعات؟
-⭐ امتیاز از 10
-🎯 نتیجه: بخرم یا نه؟ چرا؟
-
-فارسی و واضح بنویس. الکی طولانی نکن."""
-
-# --- آب و هوا: Open-Meteo، بدون کلید، واقعی ---
-# تهران: 35.6892, 51.3890
+# --- آب و هوا ---
 CITIES = {
     "تهران": (35.6892, 51.3890), "مشهد": (36.2972, 59.6067), "اصفهان": (32.6546, 51.6679),
     "شیراز": (29.5918, 52.5837), "تبریز": (38.0962, 46.2738), "کرج": (35.8400, 50.9391),
@@ -109,14 +110,12 @@ CITIES = {
 WEATHER_CODES = {0:"آسمون صاف ☀️",1:"کمی ابری 🌤️",2:"نیمه ابری ⛅",3:"ابری ☁️",45:"مه 🌫️",48:"مه یخ‌زده 🌫️",51:"نم‌نم بارون 🌦️",53:"بارون خفیف 🌦️",55:"بارون 🌧️",61:"بارون خفیف 🌧️",63:"بارون 🌧️",65:"بارون شدید ⛈️",71:"برف خفیف 🌨️",73:"برف 🌨️",75:"برف شدید ❄️",80:"رگبار 🌧️",81:"رگبار 🌧️",82:"رگبار شدید ⛈️",95:"رعد و برق ⛈️",96:"رعد و برق با تگرگ ⛈️",99:"رعد و برق با تگرگ ⛈️"}
 
 def get_weather(text):
-    # شهر رو پیدا کن، پیش‌فرض تهران
     city = "تهران"
     for c in CITIES:
         if c in text:
             city = c
             break
     is_tomorrow = any(k in text for k in ["فردا", "tomorrow"])
-    is_today = any(k in text for k in ["امروز", "today"])
     try:
         lat, lon = CITIES[city]
         r = requests.get("https://api.open-meteo.com/v1/forecast", params={"latitude": lat, "longitude": lon, "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,weathercode,windspeed_10m_max", "timezone": "Asia/Tehran", "forecast_days": 3}, timeout=10)
@@ -134,7 +133,6 @@ def get_weather(text):
         wind = daily["windspeed_10m_max"][idx]
         desc = WEATHER_CODES.get(code, "متغیر")
         day_label = "فردا" if is_tomorrow else "امروز"
-        # تاریخ شمسی ساده: فقط تاریخ میلادی رو نشون بده
         return f"🌤️ **هوای {day_label} {city} ({date}):**\n\n{desc}\n🌡️ دما: {tmin} تا {tmax} درجه\n🌧️ بارش: {rain} میلی‌متر\n💨 باد: {wind} کیلومتر بر ساعت"
     except Exception as e:
         print(f"Weather error: {e}")
@@ -162,25 +160,12 @@ def fetch_url_text(url):
         r.raise_for_status()
         soup = BeautifulSoup(r.text, "html.parser")
         title = soup.title.string.strip() if soup.title and soup.title.string else ""
-        download_links = []
-        for a in soup.find_all("a", href=True):
-            href = a["href"]
-            if any(ext in href.lower() for ext in [".mp3", ".flac", ".zip", ".rar", ".exe", ".apk", ".dmg", "download", "dl."]):
-                if href.startswith("http"):
-                    download_links.append(href)
-                elif href.startswith("/"):
-                    from urllib.parse import urljoin
-                    download_links.append(urljoin(url, href))
-        download_links = list(dict.fromkeys(download_links))[:5]
         for tag in soup(["script", "style", "nav", "footer", "header"]):
             tag.decompose()
         text = soup.get_text(separator="\n")
         lines = [l.strip() for l in text.splitlines() if l.strip()]
         clean = "\n".join(lines)
-        result = f"عنوان صفحه: {title}\n\n" + clean[:10000]
-        if download_links:
-            result += "\n\n[لینک های دانلود پیدا شده]:\n" + "\n".join(download_links)
-        return result
+        return f"عنوان صفحه: {title}\n\n" + clean[:10000]
     except Exception as e:
         return f"نتونستم سایت رو باز کنم: {e}"
 
@@ -199,32 +184,32 @@ def get_history(context):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
-    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nویس هم میفهمم! 🎤\n🌐 ترجمه به همه زبان‌ها هم بلدم!\nمثلا بنویس:\nترجمه کن به انگلیسی: سلام چطوری؟\nیا: اینو به فرانسوی ترجمه کن\nمثلا بپرس: هوای فردای تهران چطوره؟ 🌤️")
+    await update.message.reply_text("سلام شاهرخ! \nحافظه فعاله!\nويس هم ميفهمم!\nعکس بفرست، بهت ميگم روش چي نوشته و يعني چي! \nمثلا عکس يه تابلو رو بفرست 😊")
+
+async def do_translate(text_to_translate, target, update, context):
+    resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=[{"role": "system", "content": TRANSLATE_PROMPT}, {"role": "user", "content": f"Translate this text to {target}. Only output the translation:\n\n{text_to_translate}"}])
+    ans = resp.choices[0].message.content.strip()
+    history = get_history(context)
+    history.append({"role": "user", "content": f"ترجمه به {target}: {text_to_translate}"})
+    history.append({"role": "assistant", "content": ans})
+    context.user_data["last_q"] = text_to_translate; context.user_data["last_a"] = ans
+    await send_long(update.message, ans, reply_markup=get_keyboard())
+    return ans
 
 async def process_text(text, update, context):
     try:
         urls = re.findall(r'https?://[^\s]+', text)
         extra = ""
         is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
-        # --- ترجمه ---
+        is_weather = any(k in text for k in ["هوا", "آب و هوا", "آب‌وهوا", "weather", "هوای", "بارون", "باران", "دمای"])
+
         tr = detect_translate(text)
         if tr and not urls:
             target, to_translate = tr
-            await update.message.reply_text(f"دارم به {target} ترجمه میکنم... 🌐")
-            try:
-                resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=[{"role": "system", "content": TRANSLATE_PROMPT}, {"role": "user", "content": f"Translate this text to {target}. Only output the translation:\n\n{to_translate}"}])
-                ans = resp.choices[0].message.content.strip()
-                history = get_history(context)
-                history.append({"role": "user", "content": text})
-                history.append({"role": "assistant", "content": ans})
-                context.user_data["last_q"] = text; context.user_data["last_a"] = ans
-                await send_long(update.message, ans, reply_markup=get_keyboard())
+            if to_translate:
+                await update.message.reply_text(f"دارم به {target} ترجمه میکنم... 🌐")
+                await do_translate(to_translate, target, update, context)
                 return
-            except Exception as e:
-                await update.message.reply_text(f"خطا در ترجمه: {e}")
-                return
-
-        is_weather = any(k in text for k in ["هوا", "آب و هوا", "آب‌وهوا", "weather", "هوای", "بارون", "باران", "دمای"])
 
         if is_weather and not urls:
             await update.message.reply_text("دارم هوای تهران رو چک میکنم... 🌤️")
@@ -232,7 +217,6 @@ async def process_text(text, update, context):
             if w:
                 await send_long(update.message, w, reply_markup=get_keyboard())
                 return
-            # اگه API خراب بود، برو سراغ Groq ولی بگو تقریبیه
 
         if urls:
             await update.message.reply_text("صبر کن دارم لینک رو میخونم... ⏳🔍")
@@ -273,7 +257,6 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         await update.message.reply_text("دارم به ویسِت گوش میدم... 🎧")
         msg = update.message
-        # ویس کوتاه، فایل صوتی، و ویدیو مسیج - هر سه رو بگیر
         file_id = None
         if msg.voice:
             file_id = msg.voice.file_id
@@ -310,6 +293,66 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         print(f"Voice error: {e}")
         await update.message.reply_text(f"خطا در ویس: {e}\nدوباره امتحان کن 🎤")
 
+# --- عکس: خواندن متن روی عکس + گفتن معنی به فارسی ---
+async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        caption = (update.message.caption or "").strip()
+        await update.message.reply_text("دارم عکس رو می‌خونم و معنیش رو بهت میگم... 🖼️👀")
+        photo = update.message.photo[-1]
+        file = await context.bot.get_file(photo.file_id)
+        photo_path = "photo.jpg"
+        await file.download_to_drive(photo_path)
+        with open(photo_path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+
+        # زبان مقصد: پیش‌فرض فارسی (چون شاهرخ می‌خواد به فارسی بفهمه چیه)
+        target = get_target_lang_from_caption(caption)
+        if not target:
+            target = "Persian"
+        target_fa = "فارسی" if target == "Persian" else target
+
+        # یک بار با مدل بینایی: هم متن رو بخون، هم ترجمه کن، هم معنی رو به زبان ساده بگو
+        resp = client.chat.completions.create(
+            model="meta-llama/llama-4-scout-17b-16e-instruct",
+            messages=[{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": f"""Look at this image carefully.
+1. First, write down EXACTLY what text is written on it, in its original language.
+2. Then translate that text to {target}.
+3. Then in simple, friendly Persian (like you are explaining to a friend), explain in 2-3 sentences: what does this text MEAN? What is it trying to say? What should the person do?
+
+Answer in this exact format:
+📝 متن روی عکس:
+[original text]
+
+🌐 ترجمه به {target_fa}:
+[translation]
+
+💡 یعنی چی؟
+[simple explanation in Persian of the meaning - what it means, why it is written, what to do]"""},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}
+                ]
+            }],
+            max_tokens=2500
+        )
+        ans = (resp.choices[0].message.content or "").strip()
+        if not ans or "NO_TEXT" in ans:
+            await update.message.reply_text("روی این عکس متنی پیدا نکردم! 🖼️❌\nیه عکس واضح‌تر با نوشته بفرست.")
+            return
+        history = get_history(context)
+        history.append({"role": "user", "content": f"[عکس فرستاد] {caption}"})
+        history.append({"role": "assistant", "content": ans})
+        context.user_data["last_q"] = caption or "متن روی عکس چیه؟"
+        context.user_data["last_a"] = ans
+        await send_long(update.message, ans, reply_markup=get_keyboard())
+        try: os.remove(photo_path)
+        except: pass
+    except Exception as e:
+        print(f"Photo error: {e}")
+        await update.message.reply_text(f"خطا در خواندن عکس: {e}\nیه عکس دیگه بفرست 🖼️")
+
 async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
     if q.from_user.id != ALLOWED_USER_ID: return
@@ -331,6 +374,7 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
 app = Application.builder().token(TOKEN).build()
 app.add_handler(CommandHandler("start", start))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
+app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
 app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO | filters.VIDEO_NOTE | filters.Document.AUDIO, voice_handler))
 app.add_handler(CallbackQueryHandler(button_click))
 
