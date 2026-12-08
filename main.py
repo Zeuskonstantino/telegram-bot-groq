@@ -1,6 +1,5 @@
-import os, threading, asyncio, re, requests, base64, time, traceback
+import os, threading, asyncio, re, requests, base64, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
@@ -9,17 +8,6 @@ from groq import Groq
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 ALLOWED_USER_ID = 116430854
-
-# --- OCR (RapidOCR) ---
-_ocr_engine = None
-
-def get_ocr_engine():
-    global _ocr_engine
-    if _ocr_engine is None:
-        from rapidocr_onnxruntime import RapidOCR
-        _ocr_engine = RapidOCR()
-        print("OCR engine loaded", flush=True)
-    return _ocr_engine
 
 # --- Spotify ---
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
@@ -44,7 +32,7 @@ def get_spotify_token():
         _spotify_token_expires = time.time() + data.get("expires_in", 3600)
         return _spotify_token
     except Exception as e:
-        print(f"Spotify token error: {e}", flush=True)
+        print(f"Spotify token error: {e}")
         return None
 
 def search_spotify(query):
@@ -56,7 +44,7 @@ def search_spotify(query):
             headers={"Authorization": f"Bearer {token}"},
             params={"q": query, "type": "track", "limit": 3, "market": "US"}, timeout=10)
         if r.status_code != 200:
-            print(f"Spotify search error: {r.text}", flush=True)
+            print(f"Spotify search error: {r.text}")
             return None
         items = r.json().get("tracks", {}).get("items", [])
         if not items:
@@ -80,7 +68,7 @@ def search_spotify(query):
             out += "\n---\n\n"
         return out
     except Exception as e:
-        print(f"Spotify search exception: {e}", flush=True)
+        print(f"Spotify search exception: {e}")
         return None
 
 def keep_alive():
@@ -90,11 +78,12 @@ def keep_alive():
             self.send_response(200); self.end_headers(); self.wfile.write(b"Bot is alive!")
         def log_message(self, *a): pass
     threading.Thread(target=lambda: HTTPServer(("0.0.0.0", port), H).serve_forever(), daemon=True).start()
+keep_alive()
 
 SYSTEM_PROMPT = "تو دستیار سریع هستی، ربات تلگرامی شاهرخ، با مدل openai/gpt-oss-20b روی Groq. همیشه فارسی، کوتاه و دوستانه جواب بده. صاحب تو شاهرخ هست. هیچ وقت نگو ChatGPT هستی."
 
-ANALYZE_PROMPT = """تو یک تحلیلگر حرفه‌ای و بی‌طرف هستی. متن یک سایت رو بهت دادم.
-اون رو عمیق تحلیل کن ولی خلاصه و مفید. حداکثر 2500 کاراکتر بنویس. این‌جوری جواب بده:
+ANALYZE_PROMPT = """تو یک تحلیلگر حرفهای و بیطرف هستی. متن یک سایت رو بهت دادم.
+اون رو عمیق تحلیل کن ولی خلاصه و مفید. حداکثر 2500 کاراکتر بنویس. اینجوری جواب بده:
 
 📌 خلاصه: این چیه؟
 ✅ مزایا (2-3 مورد)
@@ -117,19 +106,21 @@ async def send_long(message_obj, text, reply_markup=None):
         text = text[cut:]
     parts.append(text)
     for i, p in enumerate(parts):
-        mk = reply_markup if i == len(parts) - 1 else None
+        mk = reply_markup if i == len(parts)-1 else None
         await message_obj.reply_text(p, reply_markup=mk)
 
-# --- موتور جستجوی موزیک: Spotify + iTunes ---
+# --- موتور جستجوی موزیک جدید: Spotify + iTunes fallback ---
 def search_music(query):
     try:
         query_clean = re.sub(r'https?://\S+', '', query)
         query_clean = query_clean.replace("آهنگ", "").replace("موزیک", "").replace("ترانه", "").replace("این آهنگ چیه", "").replace("پیدا کن", "").strip()
         if not query_clean:
             return None
+        # 1. اول Spotify
         spotify_result = search_spotify(query_clean)
         if spotify_result:
             return spotify_result
+        # 2. اگه اسپاتیفای پیدا نکرد، iTunes
         url = "https://itunes.apple.com/search"
         params = {"term": query_clean, "media": "music", "limit": 3, "country": "US", "lang": "fa"}
         r = requests.get(url, params=params, timeout=10)
@@ -143,9 +134,9 @@ def search_music(query):
             album = item.get("collectionName", "?")
             link = item.get("trackViewUrl", "")
             preview = item.get("previewUrl", "")
-            out += f"🎤 **آهنگ:** {track}\n👤 **خواننده:** {artist}\n💿 **آلبوم:** {album}\n🔗 **لینک اپل موزیک:** {link}\n🎧 **پیش‌نمایش ۳۰ ثانیه:** {preview}\n\n---\n\n"
+            out += f"🎤 **آهنگ:** {track}\n👤 **خواننده:** {artist}\n💿 **آلبوم:** {album}\n🔗 **لینک اپل موزیک:** {link}\n🎧 **پیشنمایش 30 ثانیه:** {preview}\n\n---\n\n"
         return out
-    except Exception:
+    except Exception as e:
         return None
 
 def fetch_url_text(url):
@@ -162,6 +153,7 @@ def fetch_url_text(url):
                 if href.startswith("http"):
                     download_links.append(href)
                 elif href.startswith("/"):
+                    from urllib.parse import urljoin
                     download_links.append(urljoin(url, href))
         download_links = list(dict.fromkeys(download_links))[:5]
         for tag in soup(["script", "style", "nav", "footer", "header"]):
@@ -171,7 +163,7 @@ def fetch_url_text(url):
         clean = "\n".join(lines)
         result = f"عنوان صفحه: {title}\n\n" + clean[:10000]
         if download_links:
-            result += "\n\n[لینک‌های دانلود پیدا شده]:\n" + "\n".join(download_links)
+            result += "\n\n[لینک های دانلود پیدا شده]:\n" + "\n".join(download_links)
         return result
     except Exception as e:
         return f"نتونستم سایت رو باز کنم: {e}"
@@ -185,31 +177,30 @@ def get_keyboard():
     return InlineKeyboardMarkup(kb)
 
 def get_history(context):
-    if "history" not in context.user_data:
-        context.user_data["history"] = []
+    if "history" not in context.user_data: context.user_data["history"] = []
     return context.user_data["history"]
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
-    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم می‌فهمم! 🎤\nعکس بفرست تا متنش رو بخونم و ترجمه کنم! 📝\nموزیک رو با موتور Spotify پیدا می‌کنم! 🎵\nکافیه بگی: آهنگ + اسم آهنگ")
+    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nموزیک رو با موتور Spotify پیدا میکنم! 🎵\nکافیه بگی: آهنگ + اسم آهنگ")
 
 async def process_text(text, update, context):
     try:
         urls = re.findall(r'https?://[^\s]+', text)
         extra = ""
-        is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze"])
-        is_music = any(k in text for k in ["آهنگ", "موزیک", "ترانه", "music", "song", "دانلود"])
+        is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
+        is_music = any(k in text for k in ["آهنگ", "موزیک", "ترانه", "music", "song", "دانلود", "آهنگ چیه"])
 
         if is_music and not urls:
-            await update.message.reply_text("دارم تو Spotify سرچ می‌کنم... 🎵⚡")
+            await update.message.reply_text("دارم تو Spotify سرچ میکنم... 🎵⚡")
             music_result = search_music(text)
             if music_result:
                 await send_long(update.message, music_result, reply_markup=get_keyboard())
                 return
 
         if urls:
-            await update.message.reply_text("صبر کن دارم لینک رو می‌خونم... ⏳🔍")
+            await update.message.reply_text("صبر کن دارم لینک رو میخونم... ⏳🔍")
             page_text = fetch_url_text(urls[0])
             if is_analyze:
                 extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nدستور: این سایت رو با دستورالعمل تحلیلگر تحلیل کن. اگه آهنگه، اسم آهنگ و خواننده رو پیدا کن. اگه لینک دانلود داره، نشونش بده."
@@ -238,8 +229,7 @@ async def process_text(text, update, context):
 
         history = get_history(context)
         history.append({"role": "user", "content": text + extra})
-        if len(history) > 20:
-            history = history[-20:]
+        if len(history) > 20: history = history[-20:]
         context.user_data["history"] = history
         messages = [{"role": "system", "content": SYSTEM_PROMPT}] + history
         resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages)
@@ -247,58 +237,19 @@ async def process_text(text, update, context):
         history.append({"role": "assistant", "content": ans})
         context.user_data["last_q"] = text; context.user_data["last_a"] = ans
         await send_long(update.message, ans, reply_markup=get_keyboard())
-    except Exception as e:
-        traceback.print_exc()
-        await update.message.reply_text(f"خطا: {e}")
+    except Exception as e: await update.message.reply_text(f"خطا: {e}")
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
     await process_text(update.message.text, update, context)
 
-# --- OCR: عکس و فایل تصویری ---
-async def handle_image_ocr(update: Update, context: ContextTypes.DEFAULT_TYPE, file_id: str, path: str):
-    if update.effective_user.id != ALLOWED_USER_ID: return
-    await update.message.reply_text("دارم متن عکس رو می‌خونم... 🔍")
-    try:
-        tg_file = await context.bot.get_file(file_id)
-        await tg_file.download_to_drive(path)
-        ocr = get_ocr_engine()
-        result, _ = await asyncio.to_thread(ocr, path)
-        if not result:
-            await update.message.reply_text("روی این عکس متنی پیدا نکردم.")
-            return
-        text = "\n".join(item[1] for item in result).strip()
-        if not text:
-            await update.message.reply_text("روی این عکس متنی پیدا نکردم.")
-            return
-        await update.message.reply_text(f"📝 متن پیدا شده:\n{text[:3500]}")
-        await process_text(f"این متن از یک عکس استخراج شده. اگر انگلیسی یا زبان دیگری است به فارسی ترجمه کن، اگر فارسی است خلاصه‌اش کن:\n{text}", update, context)
-    except Exception as e:
-        traceback.print_exc()
-        await update.message.reply_text(f"خطا در خواندن عکس: {e}")
-    finally:
-        try: os.remove(path)
-        except OSError: pass
-
-async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    photo = update.message.photo[-1]
-    await handle_image_ocr(update, context, photo.file_id, "photo_tmp.jpg")
-
-async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ALLOWED_USER_ID: return
-    doc = update.message.document
-    if not doc.mime_type or not doc.mime_type.startswith("image/"):
-        await update.message.reply_text("این فایل عکس نیست.")
-        return
-    await handle_image_ocr(update, context, doc.file_id, "doc_tmp.jpg")
-
 async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
-    file_path = "voice.ogg"
     try:
-        await update.message.reply_text("دارم به ویست گوش می‌دم... 🎧")
+        await update.message.reply_text("دارم به ویسِت گوش میدم... 🎧")
         voice = update.message.voice
         file = await context.bot.get_file(voice.file_id)
+        file_path = "voice.ogg"
         await file.download_to_drive(file_path)
         with open(file_path, "rb") as f:
             transcription = client.audio.transcriptions.create(
@@ -310,52 +261,37 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         text = transcription if isinstance(transcription, str) else transcription.text
         await update.message.reply_text(f"🎤 شنیدم گفتی: {text}")
         await process_text(text, update, context)
-    except Exception as e:
-        traceback.print_exc()
-        await update.message.reply_text(f"خطا در ویس: {e}")
-    finally:
         try: os.remove(file_path)
-        except OSError: pass
+        except: pass
+    except Exception as e:
+        await update.message.reply_text(f"خطا در ویس: {e}")
 
 async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    q = update.callback_query
-    await q.answer()
+    q = update.callback_query; await q.answer()
     if q.from_user.id != ALLOWED_USER_ID: return
     if q.data == "clear":
         context.user_data["history"] = []
         await q.edit_message_text("🧹 حافظه پاک شد!"); return
     if q.data == "analyze":
-        await q.edit_message_text("لینک رو بفرست و بنویس: تحلیل کن\nمثلاً:\nتحلیل کن https://example.com", reply_markup=get_keyboard()); return
+        await q.edit_message_text("لینک رو بفرست و بنویس: تحلیل کن\nمثلا:\nتحلیل کن https://example.com", reply_markup=get_keyboard()); return
     last_q = context.user_data.get("last_q", ""); last_a = context.user_data.get("last_a", "")
-    prompts = {
-        "more": f"ادامه بده و کامل‌تر کن:\n{last_a}",
-        "shorter": f"خیلی کوتاه خلاصه کن:\n{last_a}",
-        "example": f"یه مثال بزن برای:\n{last_q}",
-        "translate": f"به انگلیسی ترجمه کن:\n{last_a}",
-    }
-    if q.data not in prompts: return
+    prompts = {"more": f"ادامه بده و کاملتر کن:\n{last_a}", "shorter": f"خیلی کوتاه خلاصه کن:\n{last_a}", "example": f"یه مثال بزن برای:\n{last_q}", "translate": f"به انگلیسی ترجمه کن:\n{last_a}"}
     try:
-        history = get_history(context)
-        history.append({"role": "user", "content": prompts[q.data]})
+        history = get_history(context); history.append({"role": "user", "content": prompts[q.data]})
         msgs = [{"role": "system", "content": SYSTEM_PROMPT}] + history[-20:]
         resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=msgs)
-        new_a = resp.choices[0].message.content
-        history.append({"role": "assistant", "content": new_a})
-        context.user_data["last_a"] = new_a
+        new_a = resp.choices[0].message.content; history.append({"role": "assistant", "content": new_a}); context.user_data["last_a"] = new_a
         await q.edit_message_text(new_a, reply_markup=get_keyboard())
-    except Exception as e:
-        await q.edit_message_text(f"خطا: {e}")
+    except Exception as e: await q.edit_message_text(f"خطا: {e}")
+
+app = Application.builder().token(TOKEN).build()
+app.add_handler(CommandHandler("start", start))
+app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
+app.add_handler(MessageHandler(filters.VOICE, voice_handler))
+app.add_handler(CallbackQueryHandler(button_click))
 
 if __name__ == "__main__":
-    if not TOKEN:
-        raise SystemExit("TELEGRAM_TOKEN is not set")
-    keep_alive()
-    app = Application.builder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
-    app.add_handler(MessageHandler(filters.Document.IMAGE, document_handler))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
-    app.add_handler(MessageHandler(filters.VOICE, voice_handler))
-    app.add_handler(CallbackQueryHandler(button_click))
-    print("Bot starting polling...", flush=True)
+    try:
+        asyncio.set_event_loop(asyncio.new_event_loop())
+    except: pass
     app.run_polling()
