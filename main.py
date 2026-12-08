@@ -21,16 +21,33 @@ keep_alive()
 SYSTEM_PROMPT = "تو دستیار سریع هستی، ربات تلگرامی شاهرخ، با مدل openai/gpt-oss-20b روی Groq. همیشه فارسی، کوتاه و دوستانه جواب بده. صاحب تو شاهرخ هست. هیچ وقت نگو ChatGPT هستی."
 
 ANALYZE_PROMPT = """تو یک تحلیلگر حرفه‌ای و بی‌طرف هستی. متن یک سایت رو بهت دادم.
-اون رو عمیق تحلیل کن. اگه درباره فیلترشکن، اپلیکیشن، فایل، سرویس یا هر محصولیه، اینجوری جواب بده:
+اون رو عمیق تحلیل کن ولی خلاصه و مفید. حداکثر 2500 کاراکتر بنویس. اینجوری جواب بده:
 
-📌 خلاصه کلی: این چیه و چی کار میکنه؟
-✅ مزایا و نقاط قوت
-❌ معایب و نقاط ضعف
-⚠️ ریسک‌ها و هشدارها: (کلاهبرداری؟ ویروس؟ دزدی اطلاعات؟ پولی الکی؟)
+📌 خلاصه: این چیه؟
+✅ مزایا (2-3 مورد)
+❌ معایب (2-3 مورد)
+⚠️ ریسک: کلاهبرداری؟ ویروس؟ دزدی اطلاعات؟
 ⭐ امتیاز از 10
-🎯 نتیجه نهایی: به شاهرخ پیشنهاد میدی بخره / دانلود کنه یا نه؟ چرا؟
+🎯 نتیجه: بخرم یا نه؟ چرا؟
 
-اگه متن سایت کم بود، بگو اطلاعات سایت کمه و بر اساس همون چیزی که هست تحلیل کن. الکی چیزی از خودت اضافه نکن. فارسی و واضح بنویس."""
+فارسی و واضح بنویس. الکی طولانی نکن."""
+
+# --- این تابع جدیده: پیام طولانی رو تکه تکه میفرسته ---
+async def send_long(message_obj, text, reply_markup=None):
+    if len(text) <= 4000:
+        await message_obj.reply_text(text, reply_markup=reply_markup)
+        return
+    # تکه تکه کردن
+    parts = []
+    while len(text) > 4000:
+        cut = text[:4000].rfind("\n")
+        if cut < 1000: cut = 4000
+        parts.append(text[:cut])
+        text = text[cut:]
+    parts.append(text)
+    for i, p in enumerate(parts):
+        mk = reply_markup if i == len(parts)-1 else None
+        await message_obj.reply_text(p, reply_markup=mk)
 
 def fetch_url_text(url):
     try:
@@ -77,7 +94,6 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             page_text = fetch_url_text(urls[0])
             if is_analyze:
                 extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nدستور: این سایت رو با دستورالعمل تحلیلگر تحلیل کن."
-                # برای تحلیل، از پرامپت مخصوص استفاده میکنیم
                 messages = [{"role": "system", "content": ANALYZE_PROMPT}, {"role": "user", "content": extra}]
                 resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages)
                 ans = resp.choices[0].message.content
@@ -85,7 +101,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 history.append({"role": "user", "content": text})
                 history.append({"role": "assistant", "content": ans})
                 context.user_data["last_q"] = text; context.user_data["last_a"] = ans
-                await update.message.reply_text(ans, reply_markup=get_keyboard())
+                await send_long(update.message, ans, reply_markup=get_keyboard())
                 return
             else:
                 extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nحالا با توجه به متن سایت بالا جواب بده."
@@ -99,7 +115,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ans = resp.choices[0].message.content
         history.append({"role": "assistant", "content": ans})
         context.user_data["last_q"] = text; context.user_data["last_a"] = ans
-        await update.message.reply_text(ans, reply_markup=get_keyboard())
+        await send_long(update.message, ans, reply_markup=get_keyboard())
     except Exception as e: await update.message.reply_text(f"خطا: {e}")
 
 async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
