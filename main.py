@@ -1,4 +1,4 @@
-import os, threading, asyncio, re, requests
+import os, threading, asyncio, re, requests, base64, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from bs4 import BeautifulSoup
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -8,6 +8,68 @@ from groq import Groq
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 ALLOWED_USER_ID = 116430854
+
+# --- Spotify ---
+SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
+SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
+_spotify_token = None
+_spotify_token_expires = 0
+
+def get_spotify_token():
+    global _spotify_token, _spotify_token_expires
+    if _spotify_token and time.time() < _spotify_token_expires - 60:
+        return _spotify_token
+    if not SPOTIFY_CLIENT_ID or not SPOTIFY_CLIENT_SECRET:
+        return None
+    try:
+        auth = base64.b64encode(f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode()).decode()
+        r = requests.post("https://accounts.spotify.com/api/token",
+            headers={"Authorization": f"Basic {auth}", "Content-Type": "application/x-www-form-urlencoded"},
+            data={"grant_type": "client_credentials"}, timeout=10)
+        r.raise_for_status()
+        data = r.json()
+        _spotify_token = data["access_token"]
+        _spotify_token_expires = time.time() + data.get("expires_in", 3600)
+        return _spotify_token
+    except Exception as e:
+        print(f"Spotify token error: {e}")
+        return None
+
+def search_spotify(query):
+    try:
+        token = get_spotify_token()
+        if not token:
+            return None
+        r = requests.get("https://api.spotify.com/v1/search",
+            headers={"Authorization": f"Bearer {token}"},
+            params={"q": query, "type": "track", "limit": 3, "market": "US"}, timeout=10)
+        if r.status_code != 200:
+            print(f"Spotify search error: {r.text}")
+            return None
+        items = r.json().get("tracks", {}).get("items", [])
+        if not items:
+            return None
+        out = "🎵 **پیدا کردم! (Spotify)**\n\n"
+        for item in items:
+            track = item.get("name", "?")
+            artists = ", ".join([a["name"] for a in item.get("artists", [])])
+            album = item.get("album", {}).get("name", "?")
+            link = item.get("external_urls", {}).get("spotify", "")
+            preview = item.get("preview_url", "")
+            image = ""
+            imgs = item.get("album", {}).get("images", [])
+            if imgs:
+                image = imgs[0].get("url", "")
+            out += f"🎤 **آهنگ:** {track}\n👤 **خواننده:** {artists}\n💿 **آلبوم:** {album}\n🔗 **لینک اسپاتیفای:** {link}\n"
+            if preview:
+                out += f"🎧 **پیشنمایش:** {preview}\n"
+            if image:
+                out += f"🖼️ **کاور:** {image}\n"
+            out += "\n---\n\n"
+        return out
+    except Exception as e:
+        print(f"Spotify search exception: {e}")
+        return None
 
 def keep_alive():
     port = int(os.environ.get("PORT", 10000))
@@ -20,13 +82,13 @@ keep_alive()
 
 SYSTEM_PROMPT = "تو دستیار سریع هستی، ربات تلگرامی شاهرخ، با مدل openai/gpt-oss-20b روی Groq. همیشه فارسی، کوتاه و دوستانه جواب بده. صاحب تو شاهرخ هست. هیچ وقت نگو ChatGPT هستی."
 
-ANALYZE_PROMPT = """تو یک تحلیلگر حرفه‌ای و بی‌طرف هستی. متن یک سایت رو بهت دادم.
+ANALYZE_PROMPT = """تو یک تحلیلگر حرفهای و بیطرف هستی. متن یک سایت رو بهت دادم.
 اون رو عمیق تحلیل کن ولی خلاصه و مفید. حداکثر 2500 کاراکتر بنویس. اینجوری جواب بده:
 
 📌 خلاصه: این چیه؟
 ✅ مزایا (2-3 مورد)
 ❌ معایب (2-3 مورد)
-⚠️ ریسک: کلاهبرداری؟ ویروس؟ دزدی اطلاعات؟
+⚠ ریسک: کلاهبرداری؟ ویروس؟ دزدی اطلاعات؟
 ⭐ امتیاز از 10
 🎯 نتیجه: بخرم یا نه؟ چرا؟
 
@@ -47,28 +109,32 @@ async def send_long(message_obj, text, reply_markup=None):
         mk = reply_markup if i == len(parts)-1 else None
         await message_obj.reply_text(p, reply_markup=mk)
 
-# --- موتور جستجوی موزیک جدید: iTunes - رایگان و سریع ---
+# --- موتور جستجوی موزیک جدید: Spotify + iTunes fallback ---
 def search_music(query):
     try:
-        # پاک کردن لینک از متن اگه بود
-        query = re.sub(r'https?://\S+', '', query)
-        query = query.replace("آهنگ", "").replace("موزیک", "").replace("ترانه", "").replace("این آهنگ چیه", "").replace("پیدا کن", "").strip()
-        if not query:
+        query_clean = re.sub(r'https?://\S+', '', query)
+        query_clean = query_clean.replace("آهنگ", "").replace("موزیک", "").replace("ترانه", "").replace("این آهنگ چیه", "").replace("پیدا کن", "").strip()
+        if not query_clean:
             return None
+        # 1. اول Spotify
+        spotify_result = search_spotify(query_clean)
+        if spotify_result:
+            return spotify_result
+        # 2. اگه اسپاتیفای پیدا نکرد، iTunes
         url = "https://itunes.apple.com/search"
-        params = {"term": query, "media": "music", "limit": 3, "country": "US", "lang": "fa"}
+        params = {"term": query_clean, "media": "music", "limit": 3, "country": "US", "lang": "fa"}
         r = requests.get(url, params=params, timeout=10)
         data = r.json()
         if data.get("resultCount", 0) == 0:
             return None
-        out = "🎵 **پیدا کردم!**\n\n"
+        out = "🎵 **پیدا کردم! (iTunes)**\n\n"
         for item in data["results"]:
             track = item.get("trackName", "?")
             artist = item.get("artistName", "?")
             album = item.get("collectionName", "?")
             link = item.get("trackViewUrl", "")
             preview = item.get("previewUrl", "")
-            out += f"🎤 **آهنگ:** {track}\n👤 **خواننده:** {artist}\n💿 **آلبوم:** {album}\n🔗 **لینک اپل موزیک:** {link}\n🎧 **پیش‌نمایش 30 ثانیه:** {preview}\n\n---\n\n"
+            out += f"🎤 **آهنگ:** {track}\n👤 **خواننده:** {artist}\n💿 **آلبوم:** {album}\n🔗 **لینک اپل موزیک:** {link}\n🎧 **پیشنمایش 30 ثانیه:** {preview}\n\n---\n\n"
         return out
     except Exception as e:
         return None
@@ -117,7 +183,7 @@ def get_history(context):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
-    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nموزیک رو با موتور iTunes پیدا میکنم! 🎵\nکافیه بگی: آهنگ + اسم آهنگ")
+    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nموزیک رو با موتور Spotify پیدا میکنم! 🎵\nکافیه بگی: آهنگ + اسم آهنگ")
 
 async def process_text(text, update, context):
     try:
@@ -126,9 +192,8 @@ async def process_text(text, update, context):
         is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
         is_music = any(k in text for k in ["آهنگ", "موزیک", "ترانه", "music", "song", "دانلود", "آهنگ چیه"])
 
-        # --- اگه درباره موزیک بود، اول با iTunes سرچ کن ---
         if is_music and not urls:
-            await update.message.reply_text("دارم تو iTunes سرچ میکنم... 🎵⚡")
+            await update.message.reply_text("دارم تو Spotify سرچ میکنم... 🎵⚡")
             music_result = search_music(text)
             if music_result:
                 await send_long(update.message, music_result, reply_markup=get_keyboard())
@@ -149,7 +214,6 @@ async def process_text(text, update, context):
                 await send_long(update.message, ans, reply_markup=get_keyboard())
                 return
             elif is_music:
-                # اگه لینک موزیک بود، هم اسمش رو از صفحه پیدا کن، هم با iTunes سرچ کن
                 music_result = search_music(page_text[:200])
                 if music_result:
                     await send_long(update.message, music_result + f"\n\n📄 **اطلاعات صفحه:**\n{page_text[:1000]}", reply_markup=get_keyboard())
