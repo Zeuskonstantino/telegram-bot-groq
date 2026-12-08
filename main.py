@@ -18,13 +18,24 @@ def keep_alive():
     threading.Thread(target=lambda: HTTPServer(("0.0.0.0", port), H).serve_forever(), daemon=True).start()
 keep_alive()
 
-SYSTEM_PROMPT = "تو دستیار سریع هستی، ربات تلگرامی شاهرخ، با مدل openai/gpt-oss-20b روی Groq. همیشه فارسی، کوتاه و دوستانه جواب بده. صاحب تو شاهرخ هست. هیچ وقت نگو ChatGPT هستی. اگر متنی از یک سایت بهت داده شد، بر اساس همون متن جواب بده."
+SYSTEM_PROMPT = "تو دستیار سریع هستی، ربات تلگرامی شاهرخ، با مدل openai/gpt-oss-20b روی Groq. همیشه فارسی، کوتاه و دوستانه جواب بده. صاحب تو شاهرخ هست. هیچ وقت نگو ChatGPT هستی."
 
-# --- این قسمت جدیده: خوندن لینک ---
+ANALYZE_PROMPT = """تو یک تحلیلگر حرفه‌ای و بی‌طرف هستی. متن یک سایت رو بهت دادم.
+اون رو عمیق تحلیل کن. اگه درباره فیلترشکن، اپلیکیشن، فایل، سرویس یا هر محصولیه، اینجوری جواب بده:
+
+📌 خلاصه کلی: این چیه و چی کار میکنه؟
+✅ مزایا و نقاط قوت
+❌ معایب و نقاط ضعف
+⚠️ ریسک‌ها و هشدارها: (کلاهبرداری؟ ویروس؟ دزدی اطلاعات؟ پولی الکی؟)
+⭐ امتیاز از 10
+🎯 نتیجه نهایی: به شاهرخ پیشنهاد میدی بخره / دانلود کنه یا نه؟ چرا؟
+
+اگه متن سایت کم بود، بگو اطلاعات سایت کمه و بر اساس همون چیزی که هست تحلیل کن. الکی چیزی از خودت اضافه نکن. فارسی و واضح بنویس."""
+
 def fetch_url_text(url):
     try:
         headers = {"User-Agent": "Mozilla/5.0"}
-        r = requests.get(url, headers=headers, timeout=15)
+        r = requests.get(url, headers=headers, timeout=20)
         r.raise_for_status()
         soup = BeautifulSoup(r.text, "html.parser")
         for tag in soup(["script", "style", "nav", "footer", "header"]):
@@ -32,7 +43,7 @@ def fetch_url_text(url):
         text = soup.get_text(separator="\n")
         lines = [l.strip() for l in text.splitlines() if l.strip()]
         clean = "\n".join(lines)
-        return clean[:8000]
+        return clean[:12000]
     except Exception as e:
         return f"نتونستم سایت رو باز کنم: {e}"
 
@@ -40,7 +51,7 @@ def get_keyboard():
     kb = [
         [InlineKeyboardButton("➡ ادامه بده", callback_data="more"), InlineKeyboardButton("✂ کوتاهتر", callback_data="shorter")],
         [InlineKeyboardButton("💡 مثال بزن", callback_data="example"), InlineKeyboardButton("🌐 ترجمه", callback_data="translate")],
-        [InlineKeyboardButton("🧹 پاک کردن حافظه", callback_data="clear")]
+        [InlineKeyboardButton("🔍 تحلیل کن", callback_data="analyze"), InlineKeyboardButton("🧹 پاک کردن حافظه", callback_data="clear")]
     ]
     return InlineKeyboardMarkup(kb)
 
@@ -51,19 +62,33 @@ def get_history(context):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
-    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله، بپرس چی تو ذهنته؟\nحالا لینک هم بفرستی میخونمش! 🌐")
+    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا میتونم لینک رو تحلیل کنم! 🔍\nکافیه بگی: تحلیل کن + لینک")
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
     text = update.message.text
     try:
-        # --- اگه توی پیام لینک بود، برو بخونش ---
         urls = re.findall(r'https?://[^\s]+', text)
         extra = ""
+        is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
+        
         if urls:
-            await update.message.reply_text("صبر کن دارم لینک رو میخونم... ⏳🌐")
+            await update.message.reply_text("صبر کن دارم لینک رو میخونم و تحلیل میکنم... ⏳🔍")
             page_text = fetch_url_text(urls[0])
-            extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nحالا با توجه به متن سایت بالا جواب بده."
+            if is_analyze:
+                extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nدستور: این سایت رو با دستورالعمل تحلیلگر تحلیل کن."
+                # برای تحلیل، از پرامپت مخصوص استفاده میکنیم
+                messages = [{"role": "system", "content": ANALYZE_PROMPT}, {"role": "user", "content": extra}]
+                resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages)
+                ans = resp.choices[0].message.content
+                history = get_history(context)
+                history.append({"role": "user", "content": text})
+                history.append({"role": "assistant", "content": ans})
+                context.user_data["last_q"] = text; context.user_data["last_a"] = ans
+                await update.message.reply_text(ans, reply_markup=get_keyboard())
+                return
+            else:
+                extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nحالا با توجه به متن سایت بالا جواب بده."
 
         history = get_history(context)
         history.append({"role": "user", "content": text + extra})
@@ -83,6 +108,8 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if q.data == "clear":
         context.user_data["history"] = []
         await q.edit_message_text("🧹 حافظه پاک شد!"); return
+    if q.data == "analyze":
+        await q.edit_message_text("لینک رو بفرست و بنویس: تحلیل کن\nمثلا:\nتحلیل کن https://example.com", reply_markup=get_keyboard()); return
     last_q = context.user_data.get("last_q", ""); last_a = context.user_data.get("last_a", "")
     prompts = {"more": f"ادامه بده و کاملتر کن:\n{last_a}", "shorter": f"خیلی کوتاه خلاصه کن:\n{last_a}", "example": f"یه مثال بزن برای:\n{last_q}", "translate": f"به انگلیسی ترجمه کن:\n{last_a}"}
     try:
