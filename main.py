@@ -14,16 +14,144 @@ ALLOWED_USER_ID = 116430854
 ALIASES = {"هایدر": "هایده", "حایده": "هایده", "هايده": "هایده", "هایدره": "هایده", "هایدهه": "هایده", "هیدر": "هایده", "حیدر": "هایده"}
 STOP_WORDS = ["سلام","میخوام","میخواهم","بر","من","برام","برایم","لطفا","پیدا","کنی","کن","بیارش","بیار","تو","همین","روبات","ربات","خودت","اینجا","رو","را","های","بفرست","بده"]
 
+# برای اسپاتیفای: اسم فارسی -> انگلیسی
+# دیکشنری کامل خواننده‌های ایرانی: فارسی -> انگلیسی (برای اسپاتیفای)
+LATIN_NAMES = {
+    # قدیمی‌ها و کلاسیک
+    "هایده": "Hayedeh", "مهستی": "Mahasti", "گوگوش": "Googoosh", "ابی": "Ebi", "داریوش": "Dariush",
+    "معین": "Moein", "ستار": "Sattar", "فرهاد": "Farhad Mehrad", "فریدون فروغی": "Fereydoun Foroughi",
+    "فروغی": "Foroughi", "ویگن": "Viguen", "حمیرا": "Homeyra", "لیلا فروهر": "Leila Forouhar",
+    "شهره": "Shohreh", "شهرام شب پره": "Shahram Shabpareh", "شب پره": "Shabpareh", "اندی": "Andy",
+    "کوروس": "Kourosh", "منصور": "Mansour", "سیاوش قمیشی": "Siavash Ghomayshi", "قمیشی": "Ghomayshi",
+    "حسن شماعی زاده": "Hassan Shamaizadeh", "شماعی زاده": "Shamaizadeh", "عارف": "Aref",
+    "فرامرز اصلانی": "Faramarz Aslani", "اصلانی": "Aslani", "ابی": "Ebi", "مرتضی": "Morteza",
+    "نسرین": "Nasrin", "الهه": "Elaheh", "دلکش": "Delkash", "مرضیه": "Marzieh", "بنان": "Banan",
+    "شجریان": "Shajarian", "همایون شجریان": "Homayoun Shajarian", "علیرضا قربانی": "Alireza Ghorbani",
+    "قربانی": "Ghorbani", "محسن چاوشی": "Mohsen Chavoshi", "چاوشی": "Chavoshi",
+    # پاپ جدید
+    "شادمهر": "Shadmehr", "شادمهر عقیلی": "Shadmehr Aghili", "عقیلی": "Aghili",
+    "مازیار فلاحی": "Mazyar Fallahi", "فلاحی": "Fallahi", "احسان خواجه امیری": "Ehsan Khajeh Amiri",
+    "خواجه امیری": "Khajeh Amiri", "محمد علیزاده": "Mohammad Alizadeh", "علیزاده": "Alizadeh",
+    "رضا صادقی": "Reza Sadeghi", "صادقی": "Sadeghi", "بنیامین بهادری": "Benyamin Bahadori",
+    "بنیامین": "Benyamin", "فرزاد فرزین": "Farzad Farzin", "فرزین": "Farzin",
+    "بابک جهانبخش": "Babak Jahanbakhsh", "جهانبخش": "Jahanbakhsh",
+    "مرتضی پاشایی": "Morteza Pashaei", "پاشایی": "Pashaei",
+    "علی یاسینی": "Ali Yasini", "یاسینی": "Yasini", "مهراد جم": "Mehrad Jam", "جم": "Mehrad Jam",
+    "آرش": "Arash", "سامی بیگی": "Sami Beigi", "بیگی": "Beigi",
+    "سیروان خسروی": "Sirvan Khosravi", "خسروی": "Khosravi", "زانیار خسروی": "Xaniar Khosravi",
+    "زانیار": "Xaniar", "اشوان": "Ashvan", "مسیح": "Masih", "آرش": "Arash", "مسیح و آرش": "Masih Arash",
+    "راغب": "Ragheb", "حامد همایون": "Hamed Homayoun", "همایون": "Homayoun",
+    "علیرضا طلیسچی": "Alireza Talischi", "طلیسچی": "Talischi",
+    "بهنام بانی": "Behnam Bani", "بانی": "Bani", "مسعود صادقلو": "Masoud Sadeghloo", "صادقلو": "Sadeghloo",
+    "هوروش بند": "Horosh Band", "هوروش": "Horosh", "ماکان بند": "Makan Band", "ماکان": "Makan",
+    "مهدی دارابی": "Mehdi Darabi", "دارابی": "Darabi", "مهدی احمدوند": "Mehdi Ahmadvand", "احمدوند": "Ahmadvand",
+    "حامد سلطانی": "Hamed Soltani", "مجید رضوی": "Majid Razavi", "رضوی": "Razavi",
+    "امیر عظیمی": "Amir Azimi", "عظیمی": "Azimi", "نیما": "Nima", "شروین حاجی پور": "Shervin Hajipour",
+    "شروین": "Shervin", "حاجی پور": "Hajipour", "معین زد": "Moein Z", "زد": "Z",
+    # رپ و هیپ هاپ
+    "تتلو": "Tataloo", "امیر تتلو": "Amir Tataloo", "پیشرو": "Pishro", "رضا پیشرو": "Reza Pishro",
+    "یاس": "Yas", "یاسر": "Yas", "هیچکس": "Hichkas", "سروش هیچکس": "Hichkas",
+    "بهزاد لیتو": "Behzad Leito", "لیتو": "Leito", "سپهر خلسه": "Sepehr Khalse", "خلسه": "Khalse",
+    "علی سورنا": "Ali Sorena", "سورنا": "Sorena", "مهراد هیدن": "Mehrzad Hidden", "هیدن": "Hidden",
+    "سهراب ام جی": "Sohrab MJ", "ام جی": "MJ", "پوری": "Puri", "پوتک": "Putak",
+    "شایع": "Shayea", "خشی": "Khashi", "دلو": "Delo", "فدایی": "Fadaei",
+    "مهراد": "Mehrzad", "جیدال": "Gedal", "سهراب": "Sohrab", "حصین": "Hossein",
+    "عرفان": "Erfan", "امیر خلوت": "Amir Khalvat", "خلوت": "Khalvat",
+    "سعید دهقان": "Saeed Dehghan", "شاهین نجفی": "Shahin Najafi", "نجفی": "Najafi",
+    "زدبازی": "Zedbazi", "سامان ویلسون": "Saman Wilson", "ویلسون": "Wilson",
+    "سهراب پاکزاد": "Sohrab Pakzad", "پاکزاد": "Pakzad",
+    # زن‌های جدید
+    "سارا نائینی": "Sara Naeini", "نائینی": "Naeini", "هلیا": "Helia",
+    "آوا": "Ava", "سحر": "Sahar", "یگانه": "Yeganeh", "رها": "Raha",
+    "نگار": "Negar", "مریم": "Maryam", "الناز": "Elnaz", "ترانه": "Taraneh",
+    # سنتی و تلفیقی
+    "کیهان کلهر": "Kayhan Kalhor", "کلهر": "Kalhor", "علیرضا افتخاری": "Alireza Eftekhari", "افتخاری": "Eftekhari",
+    "سالار عقیلی": "Salar Aghili", "عقیلی": "Aghili", "پرواز همای": "Parvaz Homay", "همای": "Homay",
+    "محمد اصفهانی": "Mohammad Esfahani", "اصفهانی": "Esfahani", "محمد رضا گلزار": "Mohammad Reza Golzar", "گلزار": "Golzar",
+    "رضا بهرام": "Reza Bahram", "بهرام": "Bahram", "گرشا رضایی": "Garsha Rezaei", "رضایی": "Rezaei",
+    "میثم ابراهیمی": "Meysam Ebrahimi", "ابراهیمی": "Ebrahimi",
+    "احمد سلو": "Ahmad Solo", "سلو": "Solo", "مصطفی راغب": "Mostafa Ragheb",
+
+    # --- خواننده‌های خارجی: فارسی -> انگلیسی ---
+    "ادل": "Adele", "ادله": "Adele",
+    "بیلی آیلیش": "Billie Eilish", "بیلی": "Billie Eilish", "آیلیش": "Billie Eilish",
+    "اد شیرن": "Ed Sheeran", "ادشیرن": "Ed Sheeran", "شیرن": "Ed Sheeran",
+    "تیلور سویفت": "Taylor Swift", "تیلور": "Taylor Swift", "سویفت": "Taylor Swift",
+    "آریانا گرانده": "Ariana Grande", "آریانا": "Ariana Grande", "گرانده": "Ariana Grande",
+    "جاستین بیبر": "Justin Bieber", "جاستین": "Justin Bieber", "بیبر": "Justin Bieber",
+    "سلنا گومز": "Selena Gomez", "سلنا": "Selena Gomez", "گومز": "Selena Gomez",
+    "شکیرا": "Shakira", "شاکیرا": "Shakira",
+    "ریهانا": "Rihanna", "ریحانا": "Rihanna",
+    "بیانسه": "Beyonce", "بیانسه": "Beyonce",
+    "لیدی گاگا": "Lady Gaga", "گاگا": "Lady Gaga",
+    "کتی پری": "Katy Perry", "کیتی پری": "Katy Perry",
+    "برونو مارس": "Bruno Mars", "برونو": "Bruno Mars",
+    "د ویکند": "The Weeknd", "ویکند": "The Weeknd",
+    "دریک": "Drake", "امینه": "Eminem", "امینم": "Eminem",
+    "پست مالون": "Post Malone", "مالون": "Post Malone",
+    "تراویس اسکات": "Travis Scott", "تراویس": "Travis Scott",
+    "کانیه وست": "Kanye West", "کانیه": "Kanye West",
+    "جی زی": "Jay-Z", "جی‌زی": "Jay-Z",
+    "مایکل جکسون": "Michael Jackson", "مایکل": "Michael Jackson", "جکسون": "Michael Jackson",
+    "مدونا": "Madonna", "ویتنی هیوستون": "Whitney Houston", "ویتنی": "Whitney Houston",
+    "سلین دیون": "Celine Dion", "سلین": "Celine Dion",
+    "التون جان": "Elton John", "التون": "Elton John",
+    "فردی مرکوری": "Freddie Mercury", "فردی": "Freddie Mercury",
+    "کوئین": "Queen", "بیتلز": "The Beatles", "بیتلز": "The Beatles",
+    "کولد پلی": "Coldplay", "کولدپلی": "Coldplay",
+    "ایمجین دراگونز": "Imagine Dragons", "ایمجین": "Imagine Dragons",
+    "مسی": "Masih", "مارون ۵": "Maroon 5", "مارون": "Maroon 5",
+    "انریکه ایگلسیاس": "Enrique Iglesias", "انریکه": "Enrique Iglesias",
+    "جنیفر لوپز": "Jennifer Lopez", "جنیفر": "Jennifer Lopez", "لوپز": "Jennifer Lopez",
+    "پیتبول": "Pitbull", "دوا لیپا": "Dua Lipa", "دوا": "Dua Lipa", "لیپا": "Dua Lipa",
+    "هری استایلز": "Harry Styles", "هری": "Harry Styles",
+    "اولیویا رودریگو": "Olivia Rodrigo", "اولیویا": "Olivia Rodrigo",
+    "شان مندز": "Shawn Mendes", "شان": "Shawn Mendes",
+    "کمیلا کابیو": "Camila Cabello", "کمیلا": "Camila Cabello",
+    "نیکی میناژ": "Nicki Minaj", "نیکی": "Nicki Minaj",
+    "کاردی بی": "Cardi B", "کاردی": "Cardi B",
+    "بی تی اس": "BTS", "بی‌تی‌اس": "BTS",
+    "بلک پینک": "BLACKPINK", "بلک‌پینک": "BLACKPINK",
+    "بی تی اس": "BTS",
+    "انریکو": "Enrico", "لانا دل ری": "Lana Del Rey", "لانا": "Lana Del Rey",
+    "لئونارد کوهن": "Leonard Cohen", "باب دیلن": "Bob Dylan",
+    "الویس پریسلی": "Elvis Presley", "الویس": "Elvis Presley",
+    "پینک فلوید": "Pink Floyd", "متالیکا": "Metallica",
+    "لینکین پارک": "Linkin Park", "وان دایرکشن": "One Direction",
+    "آبا": "ABBA", "بانی ام": "Boney M",
+    "خولیو ایگلسیاس": "Julio Iglesias", "خولیو": "Julio Iglesias",
+    "آندره بوچلی": "Andrea Bocelli", "بوچلی": "Andrea Bocelli",
+    "سارا برایتمن": "Sarah Brightman", "سارا": "Sarah Brightman",
+}
+
 def clean_music_query(text):
     q = text
+    # حذف علائم: ، , . ! ؟ ?
+    for ch in ["،", ",", ".", "!", "؟", "?", ":", ";", '"', "'"]:
+        q = q.replace(ch, " ")
     q = q.replace("آهنگ"," ").replace("موزیک"," ").replace("ترانه"," ").replace("پیدا کن"," ")
     for w,c in ALIASES.items():
         q = q.replace(w,c)
-    words = [w for w in q.split() if w not in STOP_WORDS and len(w)>1]
+    extra_stop = ["نه","بله","آره","نه،","خوب","ببین","یعنی"]
+    words = []
+    for w in q.split():
+        w = w.strip()
+        if w in STOP_WORDS or w in extra_stop or len(w) <= 1:
+            continue
+        if w not in words:  # حذف تکراری: هایده هایده -> هایده
+            words.append(w)
     q = " ".join(words).strip()
-    if len(q.split())>4:
+    if len(q.split()) > 4:
         q = " ".join(q.split()[:4])
     return q
+
+def to_latin_query(q):
+    # همه اسم‌ها رو تبدیل کن، اول اسم‌های طولانی‌تر (مثلا "شادمهر عقیلی" قبل از "شادمهر")
+    out = q
+    for fa in sorted(LATIN_NAMES.keys(), key=len, reverse=True):
+        if fa in out:
+            out = out.replace(fa, LATIN_NAMES[fa])
+    return out
 
 # --- Spotify ---
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
@@ -56,13 +184,22 @@ def search_spotify(query):
         token = get_spotify_token()
         if not token:
             return None
+        # اول با اسم انگلیسی امتحان کن (اسپاتیفای فارسی نمی‌فهمه)
+        q_try = to_latin_query(query)
         r = requests.get("https://api.spotify.com/v1/search",
             headers={"Authorization": f"Bearer {token}"},
-            params={"q": query, "type": "track", "limit": 3, "market": "US"}, timeout=10)
+            params={"q": q_try, "type": "track", "limit": 5, "market": "US"}, timeout=10)
         if r.status_code != 200:
             print(f"Spotify search error: {r.text}")
             return None
         items = r.json().get("tracks", {}).get("items", [])
+        # اگه با انگلیسی پیدا نکرد، با فارسی هم امتحان کن
+        if not items and q_try != query:
+            r2 = requests.get("https://api.spotify.com/v1/search",
+                headers={"Authorization": f"Bearer {token}"},
+                params={"q": query, "type": "track", "limit": 5, "market": "US"}, timeout=10)
+            if r2.status_code == 200:
+                items = r2.json().get("tracks", {}).get("items", [])
         if not items:
             return None
         out = "🎵 **پیدا کردم! (Spotify)**\n\n"
@@ -213,6 +350,9 @@ async def process_text(text, update, context):
             if music_result:
                 await send_long(update.message, music_result, reply_markup=get_keyboard())
                 return
+            else:
+                await update.message.reply_text("😢 تو اسپاتیفای و آیتونز چیزی برای این پیدا نکردم.\nاسم آهنگ رو دقیق‌تر بگو، مثلا: آهنگ هایده گل سنگم")
+                return
 
         if urls:
             await update.message.reply_text("صبر کن دارم لینک رو میخونم... ⏳🔍")
@@ -272,7 +412,7 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 model="whisper-large-v3",
                 language="fa",
                 response_format="text",
-                prompt="آهنگ هایده، گوگوش، ابی، داریوش، تتلو، خواننده ایرانی، آهنگ"
+                prompt="آهنگ هایده، مهستی، گوگوش، ابی، داریوش، معین، شادمهر، محسن چاوشی، تتلو، یاس، Adele, Billie Eilish, Ed Sheeran, Taylor Swift, Ariana Grande, خواننده ایرانی و خارجی، آهنگ"
             )
         text = transcription if isinstance(transcription, str) else transcription.text
         await update.message.reply_text(f"🎤 شنیدم گفتی: {text}")
