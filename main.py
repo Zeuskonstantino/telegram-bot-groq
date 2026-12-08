@@ -4,7 +4,12 @@ from bs4 import BeautifulSoup
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
 from groq import Groq
-from PIL import Image
+try:
+    from PIL import Image
+    HAS_PIL = True
+except ImportError:
+    Image = None
+    HAS_PIL = False
 
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
@@ -252,6 +257,9 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ---------- عکس: نسخه درست و جهانی ----------
 def shrink_image(photo_path):
     """عکس رو کوچیک می‌کنه تا زیر 1 مگ بشه، چون OCR رایگان عکس سنگین قبول نمی‌کنه"""
+    if not HAS_PIL:
+        print("PIL not installed, skipping shrink, using original image")
+        return photo_path, None
     try:
         img = Image.open(photo_path)
         if img.mode in ("RGBA", "LA", "P"):
