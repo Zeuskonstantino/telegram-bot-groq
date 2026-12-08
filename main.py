@@ -9,6 +9,22 @@ TOKEN = os.getenv("TELEGRAM_TOKEN")
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 ALLOWED_USER_ID = 116430854
 
+
+# --- تمیز کردن اسم آهنگ ---
+ALIASES = {"هایدر": "هایده", "حایده": "هایده", "هايده": "هایده", "هایدره": "هایده", "هایدهه": "هایده", "هیدر": "هایده", "حیدر": "هایده"}
+STOP_WORDS = ["سلام","میخوام","میخواهم","بر","من","برام","برایم","لطفا","پیدا","کنی","کن","بیارش","بیار","تو","همین","روبات","ربات","خودت","اینجا","رو","را","های","بفرست","بده"]
+
+def clean_music_query(text):
+    q = text
+    q = q.replace("آهنگ"," ").replace("موزیک"," ").replace("ترانه"," ").replace("پیدا کن"," ")
+    for w,c in ALIASES.items():
+        q = q.replace(w,c)
+    words = [w for w in q.split() if w not in STOP_WORDS and len(w)>1]
+    q = " ".join(words).strip()
+    if len(q.split())>4:
+        q = " ".join(q.split()[:4])
+    return q
+
 # --- Spotify ---
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
@@ -112,8 +128,7 @@ async def send_long(message_obj, text, reply_markup=None):
 # --- موتور جستجوی موزیک جدید: Spotify + iTunes fallback ---
 def search_music(query):
     try:
-        query_clean = re.sub(r'https?://\S+', '', query)
-        query_clean = query_clean.replace("آهنگ", "").replace("موزیک", "").replace("ترانه", "").replace("این آهنگ چیه", "").replace("پیدا کن", "").strip()
+        query_clean = clean_music_query(query)
         if not query_clean:
             return None
         # 1. اول Spotify
@@ -256,10 +271,16 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 file=(file_path, f.read()),
                 model="whisper-large-v3",
                 language="fa",
-                response_format="text"
+                response_format="text",
+                prompt="آهنگ هایده، گوگوش، ابی، داریوش، تتلو، خواننده ایرانی، آهنگ"
             )
         text = transcription if isinstance(transcription, str) else transcription.text
         await update.message.reply_text(f"🎤 شنیدم گفتی: {text}")
+        if any(k in text for k in ["آهنگ","موزیک","ترانه"]):
+            _c = clean_music_query(text)
+            if _c:
+                await update.message.reply_text(f"🔍 فهمیدم منظورت: {_c}")
+                text = "آهنگ " + _c
         await process_text(text, update, context)
         try: os.remove(file_path)
         except: pass
