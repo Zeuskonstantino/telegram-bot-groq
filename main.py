@@ -47,15 +47,39 @@ async def send_long(message_obj, text, reply_markup=None):
         mk = reply_markup if i == len(parts)-1 else None
         await message_obj.reply_text(p, reply_markup=mk)
 
+# --- موتور جستجوی موزیک جدید: iTunes - رایگان و سریع ---
+def search_music(query):
+    try:
+        # پاک کردن لینک از متن اگه بود
+        query = re.sub(r'https?://\S+', '', query)
+        query = query.replace("آهنگ", "").replace("موزیک", "").replace("ترانه", "").replace("این آهنگ چیه", "").replace("پیدا کن", "").strip()
+        if not query:
+            return None
+        url = "https://itunes.apple.com/search"
+        params = {"term": query, "media": "music", "limit": 3, "country": "US", "lang": "fa"}
+        r = requests.get(url, params=params, timeout=10)
+        data = r.json()
+        if data.get("resultCount", 0) == 0:
+            return None
+        out = "🎵 **پیدا کردم!**\n\n"
+        for item in data["results"]:
+            track = item.get("trackName", "?")
+            artist = item.get("artistName", "?")
+            album = item.get("collectionName", "?")
+            link = item.get("trackViewUrl", "")
+            preview = item.get("previewUrl", "")
+            out += f"🎤 **آهنگ:** {track}\n👤 **خواننده:** {artist}\n💿 **آلبوم:** {album}\n🔗 **لینک اپل موزیک:** {link}\n🎧 **پیش‌نمایش 30 ثانیه:** {preview}\n\n---\n\n"
+        return out
+    except Exception as e:
+        return None
+
 def fetch_url_text(url):
     try:
         headers = {"User-Agent": "Mozilla/5.0"}
         r = requests.get(url, headers=headers, timeout=20)
         r.raise_for_status()
         soup = BeautifulSoup(r.text, "html.parser")
-        # --- پیدا کردن اسم آهنگ / نرم افزار ---
         title = soup.title.string.strip() if soup.title and soup.title.string else ""
-        # --- پیدا کردن لینک های دانلود ---
         download_links = []
         for a in soup.find_all("a", href=True):
             href = a["href"]
@@ -65,8 +89,7 @@ def fetch_url_text(url):
                 elif href.startswith("/"):
                     from urllib.parse import urljoin
                     download_links.append(urljoin(url, href))
-        download_links = list(dict.fromkeys(download_links))[:5]  # فقط 5 تا اول
-
+        download_links = list(dict.fromkeys(download_links))[:5]
         for tag in soup(["script", "style", "nav", "footer", "header"]):
             tag.decompose()
         text = soup.get_text(separator="\n")
@@ -94,15 +117,23 @@ def get_history(context):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
-    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nلینک آهنگ / نرم افزار هم بدی، اسمش و لینک دانلودش رو پیدا میکنم! 🎵📥\nکافیه بگی: تحلیل کن + لینک")
+    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nموزیک رو با موتور iTunes پیدا میکنم! 🎵\nکافیه بگی: آهنگ + اسم آهنگ")
 
 async def process_text(text, update, context):
     try:
         urls = re.findall(r'https?://[^\s]+', text)
         extra = ""
         is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
-        is_music = any(k in text for k in ["آهنگ", "موزیک", "ترانه", "music", "song", "دانلود"])
-        
+        is_music = any(k in text for k in ["آهنگ", "موزیک", "ترانه", "music", "song", "دانلود", "آهنگ چیه"])
+
+        # --- اگه درباره موزیک بود، اول با iTunes سرچ کن ---
+        if is_music and not urls:
+            await update.message.reply_text("دارم تو iTunes سرچ میکنم... 🎵⚡")
+            music_result = search_music(text)
+            if music_result:
+                await send_long(update.message, music_result, reply_markup=get_keyboard())
+                return
+
         if urls:
             await update.message.reply_text("صبر کن دارم لینک رو میخونم... ⏳🔍")
             page_text = fetch_url_text(urls[0])
@@ -118,7 +149,12 @@ async def process_text(text, update, context):
                 await send_long(update.message, ans, reply_markup=get_keyboard())
                 return
             elif is_music:
-                extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nدستور: این لینک آهنگ / فایله. اسم آهنگ، خواننده، و لینک دانلودش رو پیدا کن و به شاهرخ بده. اگه لینک دانلود مستقیم پیدا کردی، حتما بفرستش."
+                # اگه لینک موزیک بود، هم اسمش رو از صفحه پیدا کن، هم با iTunes سرچ کن
+                music_result = search_music(page_text[:200])
+                if music_result:
+                    await send_long(update.message, music_result + f"\n\n📄 **اطلاعات صفحه:**\n{page_text[:1000]}", reply_markup=get_keyboard())
+                    return
+                extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nدستور: این لینک آهنگ / فایله. اسم آهنگ، خواننده، و لینک دانلودش رو پیدا کن و به شاهرخ بده."
                 messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": extra}]
                 resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages)
                 ans = resp.choices[0].message.content
@@ -143,7 +179,6 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
     await process_text(update.message.text, update, context)
 
-# --- این قسمت جدیده: فهمیدن ویس ---
 async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
     try:
@@ -152,7 +187,6 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         file = await context.bot.get_file(voice.file_id)
         file_path = "voice.ogg"
         await file.download_to_drive(file_path)
-        # تبدیل ویس به متن با Groq Whisper - رایگان
         with open(file_path, "rb") as f:
             transcription = client.audio.transcriptions.create(
                 file=(file_path, f.read()),
@@ -162,7 +196,6 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         text = transcription if isinstance(transcription, str) else transcription.text
         await update.message.reply_text(f"🎤 شنیدم گفتی: {text}")
-        # حالا مثل یه پیام متنی جوابش بده
         await process_text(text, update, context)
         try: os.remove(file_path)
         except: pass
