@@ -34,7 +34,7 @@ ANALYZE_PROMPT = """تو یک تحلیلگر حرفهای و بیطرف هستی
 
 # --- ترجمه ---
 TRANSLATE_PROMPT = """تو یک مترجم حرفه‌ای هستی. فقط ترجمه کن، هیچ توضیح اضافه نده، هیچ چت نکن.
-متن رو دقیق، روان و طبیعی ترجمه کن. اسم‌ها، لحن و معنی رو حفظ کن.
+متن رو دقیق، روان و طبیعی ترجمه کن. اسم‌ها، لحن و معنی رو حفظ کن.\nاسم‌های خاص (شهر، کشور، آدم) رو با املای درست و رایج در فارسی بنویس، مثلا: ولگوگراد، وورونژ، پنزا، سامارا، ساراتوف، اولیانوفسک، کالوگا، نیژنی نووگورود، چوواشیا، موردوویا. هرگز اسم‌ها رو از خودت حدس نزن و ناقص ننویس.
 فقط خود ترجمه رو بنویس."""
 
 LANGS = {
@@ -294,6 +294,50 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"خطا در ویس: {e}\nدوباره امتحان کن 🎤")
 
 # --- عکس: خواندن متن روی عکس + گفتن معنی به فارسی ---
+# روش 1: مدل بینایی Groq (چند مدل رو امتحان می‌کنه)
+# روش 2: اگه Groq نشد، OCR رایگان (ocr.space) - بدون کلید، برای روسی و انگلیسی و همه زبان‌ها
+def ocr_image(photo_path):
+    # تلاش 1: Groq Vision - چند مدل مختلف
+    try:
+        with open(photo_path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+    except Exception as e:
+        return None
+    vision_models = [
+        "meta-llama/llama-4-maverick-17b-128e-instruct",
+        "llama-3.2-11b-vision-preview",
+        "llama-3.2-90b-vision-preview",
+    ]
+    prompt = "Read ALL text visible in this image exactly as written, in its original language. If there is no text, say NO_TEXT. Do not explain, just output the text."
+    for model in vision_models:
+        try:
+            resp = client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}],
+                max_tokens=2000
+            )
+            txt = (resp.choices[0].message.content or "").strip()
+            if txt and txt != "NO_TEXT" and len(txt) >= 2:
+                print(f"OCR OK with {model}")
+                return txt
+        except Exception as e:
+            print(f"Vision model {model} failed: {e}")
+            continue
+    # تلاش 2: OCR.Space - رایگان، بدون کلید
+    try:
+        with open(photo_path, "rb") as f:
+            r = requests.post("https://api.ocr.space/parse/image", files={"file": f}, data={"apikey": "helloworld", "language": "rus+eng+ara+tur+fre+ger+spa+ita+chi_sim+jpn+kor+per", "OCREngine": "2", "isOverlayRequired": False}, timeout=30)
+        data = r.json()
+        results = data.get("ParsedResults", [])
+        if results:
+            txt = results[0].get("ParsedText", "").strip()
+            if txt and len(txt) >= 2:
+                print("OCR OK with ocr.space")
+                return txt
+    except Exception as e:
+        print(f"OCR.space failed: {e}")
+    return None
+
 async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
     try:
@@ -303,44 +347,41 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         file = await context.bot.get_file(photo.file_id)
         photo_path = "photo.jpg"
         await file.download_to_drive(photo_path)
-        with open(photo_path, "rb") as f:
-            b64 = base64.b64encode(f.read()).decode()
 
-        # زبان مقصد: پیش‌فرض فارسی (چون شاهرخ می‌خواد به فارسی بفهمه چیه)
         target = get_target_lang_from_caption(caption)
         if not target:
             target = "Persian"
         target_fa = "فارسی" if target == "Persian" else target
 
-        # یک بار با مدل بینایی: هم متن رو بخون، هم ترجمه کن، هم معنی رو به زبان ساده بگو
-        resp = client.chat.completions.create(
-            model="meta-llama/llama-4-scout-17b-16e-instruct",
-            messages=[{
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": f"""Look at this image carefully.
-1. First, write down EXACTLY what text is written on it, in its original language.
-2. Then translate that text to {target}.
-3. Then in simple, friendly Persian (like you are explaining to a friend), explain in 2-3 sentences: what does this text MEAN? What is it trying to say? What should the person do?
+        ocr_text = ocr_image(photo_path)
+        if not ocr_text:
+            await update.message.reply_text("روی این عکس متنی پیدا نکردم! 🖼️❌\nیه عکس واضح‌تر با نوشته بفرست، یا عکس رو به صورت فایل (Document) بفرست نه عکس فشرده.")
+            return
 
-Answer in this exact format:
+        await update.message.reply_text(f"📝 متن روی عکس رو خوندم، دارم به {target_fa} ترجمه و معنی‌ش رو میگم... 🌐")
+        # با همون مدل متنی که همیشه کار می‌کنه، ترجمه + معنی رو بگو
+        resp = client.chat.completions.create(
+            model="openai/gpt-oss-20b",
+            messages=[{"role": "system", "content": "تو یک مترجم و مفسر حرفه‌ای هستی. همیشه فارسی، ساده و دوستانه جواب بده."},
+                      {"role": "user", "content": f"""این متن روی یک عکس نوشته شده:
+
+{ocr_text}
+
+لطفا اینجوری جواب بده:
+
 📝 متن روی عکس:
-[original text]
+[همون متن بالا رو دقیق بنویس]
 
 🌐 ترجمه به {target_fa}:
-[translation]
+[ترجمه دقیق و روان - اسم شهرها و آدم‌ها رو درست بنویس، مثلا ولگوگراد نه ولگوگرا، وورونژ نه ورونه]
 
 💡 یعنی چی؟
-[simple explanation in Persian of the meaning - what it means, why it is written, what to do]"""},
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}
-                ]
-            }],
+[به زبان ساده فارسی در 2-3 جمله بگو این متن یعنی چی؟ چی داره میگه؟ چرا نوشته شده؟ چه کاری باید بکنیم؟]"""}],
             max_tokens=2500
         )
         ans = (resp.choices[0].message.content or "").strip()
-        if not ans or "NO_TEXT" in ans:
-            await update.message.reply_text("روی این عکس متنی پیدا نکردم! 🖼️❌\nیه عکس واضح‌تر با نوشته بفرست.")
-            return
+        if not ans:
+            ans = f"📝 متن روی عکس:\n{ocr_text}"
         history = get_history(context)
         history.append({"role": "user", "content": f"[عکس فرستاد] {caption}"})
         history.append({"role": "assistant", "content": ans})
@@ -351,7 +392,7 @@ Answer in this exact format:
         except: pass
     except Exception as e:
         print(f"Photo error: {e}")
-        await update.message.reply_text(f"خطا در خواندن عکس: {e}\nیه عکس دیگه بفرست 🖼️")
+        await update.message.reply_text("خطا در خواندن عکس، یه عکس دیگه بفرست 🖼️")
 
 async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
