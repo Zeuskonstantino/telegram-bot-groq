@@ -8,6 +8,73 @@ from groq import Groq
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 ALLOWED_USER_ID = 116430854
+VT_API_KEY = os.getenv("VT_API_KEY", "")
+
+# ---------- VirusTotal ----------
+def vt_headers():
+    return {"x-apikey": VT_API_KEY}
+def vt_format_stats(stats):
+    mal = stats.get("malicious", 0); susp = stats.get("suspicious", 0); harmless = stats.get("harmless", 0); undet = stats.get("undetected", 0); timeout = stats.get("timeout", 0)
+    total = mal + susp + harmless + undet + timeout
+    if mal > 0: verdict = "🚨 خطرناک! این لینک / فایل آلوده‌ست! بازش نکن!"
+    elif susp > 0: verdict = "⚠️ مشکوک! با احتیاط باز کن!"
+    else: verdict = "✅ تمیز به نظر میاد! هیچ آنتی‌ویروسی چیزی پیدا نکرد."
+    return f"{verdict}\n\n📊 نتایج اسکن (از {total} موتور آنتی‌ویروس):\n🔴 مخرب: {mal}\n🟠 مشکوک: {susp}\n🟢 سالم: {harmless}\n⚪ پیدا نکرد: {undet}"
+def vt_scan_url(url):
+    if not VT_API_KEY: return "❌ کلید VirusTotal تنظیم نشده! توی رندر بذار: VT_API_KEY"
+    try:
+        r = requests.post("https://www.virustotal.com/api/v3/urls", headers=vt_headers(), data={"url": url}, timeout=20)
+        if r.status_code not in (200, 201): return f"❌ خطا در ارسال لینک به VirusTotal: {r.status_code}"
+        analysis_id = r.json().get("data", {}).get("id", "")
+        for _ in range(6):
+            time.sleep(5)
+            r2 = requests.get(f"https://www.virustotal.com/api/v3/analyses/{analysis_id}", headers=vt_headers(), timeout=20)
+            if r2.status_code != 200: continue
+            attrs = r2.json().get("data", {}).get("attributes", {})
+            if attrs.get("status") == "completed":
+                return f"🔍 اسکن لینک تموم شد:\n🔗 {url}\n\n" + vt_format_stats(attrs.get("stats", {}))
+        return "⏳ اسکن هنوز تموم نشده، ۱ دقیقه دیگه دوباره بگو: اسکن کن " + url
+    except Exception as e: return f"خطا در اسکن لینک: {e}"
+def vt_scan_file(path, filename="file"):
+    if not VT_API_KEY: return "❌ کلید VirusTotal تنظیم نشده! توی رندر بذار: VT_API_KEY"
+    try:
+        size = os.path.getsize(path)
+        if size > 32 * 1024 * 1024: return "❌ فایل بزرگ‌تر از ۳۲ مگابایته! نسخه رایگان VirusTotal فقط تا ۳۲ مگ رو اسکن می‌کنه."
+        with open(path, "rb") as f:
+            r = requests.post("https://www.virustotal.com/api/v3/files", headers=vt_headers(), files={"file": (filename, f)}, timeout=60)
+        if r.status_code not in (200, 201): return f"❌ خطا در ارسال فایل به VirusTotal: {r.status_code}"
+        analysis_id = r.json().get("data", {}).get("id", "")
+        for _ in range(6):
+            time.sleep(10)
+            r2 = requests.get(f"https://www.virustotal.com/api/v3/analyses/{analysis_id}", headers=vt_headers(), timeout=20)
+            if r2.status_code != 200: continue
+            attrs = r2.json().get("data", {}).get("attributes", {})
+            if attrs.get("status") == "completed":
+                return f"🔍 اسکن فایل تموم شد:\n📁 {filename}\n\n" + vt_format_stats(attrs.get("stats", {}))
+        return "⏳ اسکن فایل هنوز تموم نشده، ۱ دقیقه دیگه دوباره فایل رو بفرست."
+    except Exception as e: return f"خطا در اسکن فایل: {e}"
+FILE_EXTS = (".apk", ".exe", ".msi", ".dmg", ".ipa", ".zip", ".rar", ".7z", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".mp3", ".mp4", ".mkv", ".bat", ".scr", ".jar", ".iso", ".tar", ".gz")
+def is_file_url(url):
+    low = url.lower().split("?")[0].split("#")[0]
+    return low.endswith(FILE_EXTS)
+def vt_scan_link_file(url):
+    """لینک فایل از هر سایتی: خود فایل رو دانلود و اسکن می‌کنه."""
+    try:
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+        if r.status_code != 200: return None
+        ctype = r.headers.get("Content-Type", "").lower()
+        if "text/html" in ctype and not is_file_url(url): return None
+        if len(r.content) > 32 * 1024 * 1024: return "❌ فایل لینک بزرگ‌تر از ۳۲ مگابایته!"
+        fname = url.split("/")[-1].split("?")[0] or "downloaded_file"
+        path = f"link_{fname}"
+        with open(path, "wb") as f: f.write(r.content)
+        res = vt_scan_file(path, fname)
+        try: os.remove(path)
+        except: pass
+        return f"📥 فایل رو از روی لینک دانلود کردم و اسکن کردم:\n{res}"
+    except Exception as e:
+        print(f"Link file scan error: {e}"); return None
+
 
 # --- Spotify ---
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
@@ -183,7 +250,7 @@ def get_history(context):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
-    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nموزیک رو با موتور Spotify پیدا میکنم! 🎵\nکافیه بگی: آهنگ + اسم آهنگ")
+    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nموزیک رو با موتور Spotify پیدا میکنم! 🎵\nکافیه بگی: آهنگ + اسم آهنگ\nهر لینک یا فایلی رو هم با VirusTotal اسکن میکنم! هر لینکی، چه از داخل تلگرام (t.me) چه از هر سایت بیرونی - فقط لینک رو بفرست! هر فایلی رو هم بفرست / فوروارد کن، یا لینک فایل از هر سایتی رو بفرست - خود فایل رو دانلود و اسکن میکنم!")
 
 async def process_text(text, update, context):
     try:
@@ -200,6 +267,19 @@ async def process_text(text, update, context):
                 return
 
         if urls:
+            # شاهرخ: هر لینکی، حتی اگه با یه متن فوروارد شده باشه (مثلا "ArcVeePN منتشر + لینک")، اول اسکن میشه!
+            # فرقی نمی‌کنه لینک تلگرام باشه یا سایت بیرونی، یا لینک فایل باشه!
+            # اگه کاربر فقط خواسته آهنگ پیدا کنه و لینک آهنگه، اسکن رو رد کن تا موزیک خراب نشه
+            if not is_music:
+                await update.message.reply_text("لینک رو گرفتم! دارم با VirusTotal اسکن میکنم... 🔍🦠\nممکنه ۳۰ ثانیه طول بکشه...")
+                vt_res = vt_scan_url(urls[0])
+                if "t.me" not in urls[0] and "telegram" not in urls[0]:
+                    file_res = vt_scan_link_file(urls[0])
+                    if file_res and "کلید VirusTotal" not in file_res:
+                        vt_res = vt_res + f"\n\n---\n\n{file_res}"
+                else:
+                    vt_res = vt_res + "\n\n💡 اگه این پست تلگرام خودش یه فایله (مثلا یه برنامه یا PDF)، خود اون پیام فایل رو فوروارد کن توی ربات تا خود فایل رو هم اسکن کنم! فوروارد کردن فقط متن + لینک، فایل رو نمیاره!"
+                await send_long(update.message, vt_res, reply_markup=get_keyboard())
             await update.message.reply_text("صبر کن دارم لینک رو میخونم... ⏳🔍")
             page_text = fetch_url_text(urls[0])
             if is_analyze:
@@ -251,6 +331,11 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         file = await context.bot.get_file(voice.file_id)
         file_path = "voice.ogg"
         await file.download_to_drive(file_path)
+        try:
+            vt_v = vt_scan_file(file_path, "voice.ogg")
+            if vt_v and "کلید VirusTotal" not in vt_v:
+                await send_long(update.message, f"🦠 نتیجه اسکن فایل ویس:\n{vt_v}", reply_markup=get_keyboard())
+        except Exception as e: print(f"Voice VT error: {e}")
         with open(file_path, "rb") as f:
             transcription = client.audio.transcriptions.create(
                 file=(file_path, f.read()),
@@ -265,6 +350,61 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except: pass
     except Exception as e:
         await update.message.reply_text(f"خطا در ویس: {e}")
+
+async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID:
+        await update.message.reply_text(f"⛔ این ربات خصوصیه. آیدی تو: {update.effective_user.id}"); return
+    try:
+        doc = update.message.document
+        if not doc: return
+        fname = doc.file_name or "file"
+        await update.message.reply_text(f"📁 فایل {fname} رو گرفتم! فرقی نمی‌کنه از داخل تلگرام فوروارد شده باشه یا از بیرون - دارم با VirusTotal اسکن میکنم... 🔍🦠\nممکنه ۱ دقیقه طول بکشه...")
+        file = await context.bot.get_file(doc.file_id)
+        path = f"scan_{fname}"
+        await file.download_to_drive(path)
+        res = vt_scan_file(path, fname)
+        try: os.remove(path)
+        except: pass
+        await send_long(update.message, res, reply_markup=get_keyboard())
+    except Exception as e: await update.message.reply_text(f"خطا در اسکن فایل: {e}")
+
+async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        await update.message.reply_text("عکس رو گرفتم! دارم با VirusTotal اسکن میکنم... 📷🦠")
+        photo = update.message.photo[-1]
+        file = await context.bot.get_file(photo.file_id)
+        path = "photo.jpg"
+        await file.download_to_drive(path)
+        res = vt_scan_file(path, "photo.jpg")
+        try: os.remove(path)
+        except: pass
+        await send_long(update.message, res, reply_markup=get_keyboard())
+    except Exception as e: await update.message.reply_text(f"خطا در اسکن عکس: {e}")
+
+async def media_file_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """ویدیو، آهنگ، ویدیو مسیج، استیکر - همه‌شون فایلن!"""
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        kind, tg_file, fname = None, None, "file"
+        if update.message.video:
+            kind, tg_file, fname = "ویدیو", update.message.video, "video.mp4"
+        elif update.message.audio:
+            kind, tg_file, fname = "آهنگ / فایل صوتی", update.message.audio, update.message.audio.file_name or "audio.mp3"
+        elif update.message.video_note:
+            kind, tg_file, fname = "ویدیو مسیج", update.message.video_note, "video_note.mp4"
+        elif update.message.sticker:
+            kind, tg_file, fname = "استیکر", update.message.sticker, "sticker.webp"
+        if not tg_file: return
+        await update.message.reply_text(f"📁 {kind} رو گرفتم! دارم با VirusTotal اسکن میکنم... 🔍🦠")
+        file = await context.bot.get_file(tg_file.file_id)
+        path = f"scan_{fname}"
+        await file.download_to_drive(path)
+        res = vt_scan_file(path, fname)
+        try: os.remove(path)
+        except: pass
+        await send_long(update.message, res, reply_markup=get_keyboard())
+    except Exception as e: await update.message.reply_text(f"خطا در اسکن فایل: {e}")
 
 async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
@@ -288,6 +428,9 @@ app = Application.builder().token(TOKEN).build()
 app.add_handler(CommandHandler("start", start))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 app.add_handler(MessageHandler(filters.VOICE, voice_handler))
+app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
+app.add_handler(MessageHandler(filters.Document.ALL, document_handler))
+app.add_handler(MessageHandler(filters.VIDEO | filters.AUDIO | filters.VIDEO_NOTE | filters.Sticker.ALL, media_file_handler))
 app.add_handler(CallbackQueryHandler(button_click))
 
 if __name__ == "__main__":
