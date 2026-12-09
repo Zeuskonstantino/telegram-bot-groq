@@ -122,6 +122,86 @@ def get_weather(text):
         wind_list = daily.get("wind_speed_10m_max") or daily.get("windspeed_10m_max") or [0]
         return f"هواي {day_label} {display} ({dates[idx]}):\n\n{desc}\nدما: {daily['temperature_2m_min'][idx]} تا {daily['temperature_2m_max'][idx]} درجه\nبارش: {daily['precipitation_sum'][idx]} ميلي‌متر\nباد: {wind_list[idx]} کيلومتر بر ساعت"
     except Exception as e: print(f"Weather error: {e}"); return None
+
+def get_time(text):
+    # پیدا کردن شهر مثل هوا
+    city = None; display = None; lat = lon = None
+    for c, (la, lo) in CITIES.items():
+        if c in text: city = c; display = c; lat, lon = la, lo; break
+    if city is None:
+        city_name = extract_city_name(text)
+        # "ساعت چنده" رو از متن پاک کن تا فقط شهر بمونه
+        city_name = city_name.replace("ساعت", "").replace("چنده", "").strip() or "تهران"
+        geo = geocode_city(city_name)
+        if geo: lat, lon, display = geo["lat"], geo["lon"], geo["display"]; city = city_name
+        else: city = "تهران"; display = "تهران"; lat, lon = CITIES["تهران"]
+    try:
+        r = requests.get("https://timeapi.io/api/Time/current/coordinate", params={"latitude": lat, "longitude": lon}, timeout=10)
+        data = r.json()
+        dt_str = data.get("dateTime", "")
+        # dateTime مثل 2026-12-09T15:30:00
+        if "T" in dt_str:
+            date_part, time_part = dt_str.split("T")
+            time_part = time_part[:5]
+            return f"🕐 ساعت الان {display}:\n\n{time_part}\n📅 تاریخ: {date_part}"
+        return None
+    except Exception as e:
+        print(f"Time error: {e}"); return None
+
+try:
+    import jdatetime
+    HAS_JDATETIME = True
+except Exception:
+    HAS_JDATETIME = False
+# مناسبت‌های ثابت ایران (میلادی) - برای دقت بیشتر، بقیه رو Groq میگه
+IRAN_FIXED = {(1,1): "🎉 سال نو میلادی", (2,11): "🇮🇷 روز انقلاب اسلامی (۲۲ بهمن)", (3,8): "🌹 روز جهانی زن", (3,21): "🌸 عید نوروز - سال نو ایرانی", (4,1): "🌿 روز طبیعت - سیزده‌بدر", (4,2): "🕊 روز جهانی آگاهی از اوتیسم", (5,1): "👷 روز جهانی کارگر", (9,23): "🍂 روز اول مهر - بازگشایی مدارس", (10,2): "🍁 جشن مهرگان", (10,29): "👑 روز بزرگداشت کوروش بزرگ", (12,21): "🍉 شب یلدا - بلندترین شب سال", (12,25): "🎄 کریسمس"}
+WEEKDAYS_FA = {"Monday": "دوشنبه", "Tuesday": "سه‌شنبه", "Wednesday": "چهارشنبه", "Thursday": "پنجشنبه", "Friday": "جمعه", "Saturday": "شنبه", "Sunday": "یکشنبه"}
+MONTHS_FA = {1: "ژانویه", 2: "فوریه", 3: "مارس", 4: "آوریل", 5: "مه", 6: "ژوئن", 7: "ژوئیه", 8: "اوت", 9: "سپتامبر", 10: "اکتبر", 11: "نوامبر", 12: "دسامبر"}
+COUNTRY_FA = {"ایران": "Iran", "آلمان": "Germany", "آلماتی": "Kazakhstan", "قزاقستان": "Kazakhstan", "فرانسه": "France", "پاریس": "France", "انگلیس": "UK", "انگلستان": "UK", "لندن": "UK", "آمریکا": "USA", "ترکیه": "Turkey", "آنکارا": "Turkey", "استانبول": "Turkey", "روسیه": "Russia", "مسکو": "Russia", "چین": "China", "پکن": "China", "ژاپن": "Japan", "توکیو": "Japan", "هند": "India", "دهلی": "India", "عراق": "Iraq", "افغانستان": "Afghanistan", "تاجیکستان": "Tajikistan", "ازبکستان": "Uzbekistan", "آذربایجان": "Azerbaijan", "باکو": "Azerbaijan", "ارمنستان": "Armenia", "گرجستان": "Georgia", "دبی": "UAE", "امارات": "UAE", "عربستان": "Saudi Arabia", "قطر": "Qatar", "کویت": "Kuwait", "بحرین": "Bahrain", "عمان": "Oman", "مصر": "Egypt", "ایتالیا": "Italy", "اسپانیا": "Spain", "هلند": "Netherlands", "سوئیس": "Switzerland", "اتریش": "Austria", "سوئد": "Sweden", "نروژ": "Norway", "دانمارک": "Denmark", "فنلاند": "Finland", "کانادا": "Canada", "برزیل": "Brazil", "استرالیا": "Australia"}
+def get_date_info(text):
+    # کشور رو پیدا کن
+    country_en = "Iran"; country_fa = "ایران"; lat, lon = CITIES["تهران"]
+    for fa_name, en_name in COUNTRY_FA.items():
+        if fa_name in text: country_fa = fa_name; country_en = en_name; break
+    # اگه شهر بود (مثلا آلماتی)، کشورش رو بگیر
+    if country_fa in CITIES: lat, lon = CITIES[country_fa]
+    else:
+        # برای کشور، پایتخت رو پیدا کن
+        geo = geocode_city(country_fa)
+        if geo: lat, lon = geo["lat"], geo["lon"]
+    try:
+        r = requests.get("https://timeapi.io/api/Time/current/coordinate", params={"latitude": lat, "longitude": lon}, timeout=10)
+        data = r.json()
+        dt_str = data.get("dateTime", "")
+        day_of_week = data.get("dayOfWeek", "")
+        date_part = dt_str.split("T")[0] if "T" in dt_str else ""
+        time_part = dt_str.split("T")[1][:5] if "T" in dt_str else ""
+        y, m, d = [int(x) for x in date_part.split("-")] if date_part else (0,0,0)
+        wd_fa = WEEKDAYS_FA.get(day_of_week, day_of_week)
+        month_fa = MONTHS_FA.get(m, "")
+        out = f"📅 امروز در {country_fa}:\n\n🗓 تاریخ میلادی: {wd_fa} {d} {month_fa} {y}\n🕐 ساعت: {time_part}"
+        # تاریخ شمسی (فقط برای ایران، ولی برای همه نشون میدیم)
+        if HAS_JDATETIME and y:
+            try:
+                import datetime as _dt
+                jd = jdatetime.date.fromgregorian(day=d, month=m, year=y)
+                out += f"\n🇮🇷 تاریخ شمسی: {jd.day} {jd.j_months_fa[jd.month-1]} {jd.year}"
+            except Exception as e: print(f"Jalali error: {e}")
+        # مناسبت ثابت
+        fixed = IRAN_FIXED.get((m, d)) if country_en == "Iran" else None
+        if fixed: out += f"\n\n🎊 مناسبت امروز: {fixed}"
+        # مناسبت‌های بقیه + مناسبت‌های قمری/متحرک (تاسوعا، عاشورا، عید فطر...) رو از Groq بپرس
+        try:
+            resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=[{"role": "system", "content": "تو متخصص تاریخ و مناسبت‌ها هستی. فقط مناسبت‌های واقعی و دقیق امروز رو بگو. اگه مناسبتی نیست، بگو امروز مناسبت خاصی نیست. کوتاه و فارسی."}, {"role": "user", "content": f"امروز {d} {month_fa} {y} میلادی در کشور {country_fa} ({country_en}) چه مناسبت‌های تاریخی، ملی، مذهبی یا جشنی هست؟ مثلا تاسوعا، عاشورا، عید نوروز، تولد کوروش، روز ملی، جشن‌های محلی. فقط اگه امروز دقیقا همون روزه، بگو. اگه نیست، الکی نگو. حداکثر ۳ تا، هر کدوم ۱ خط."}])
+            occ_text = resp.choices[0].message.content.strip()
+            if occ_text and "مناسبت خاصی نیست" not in occ_text:
+                out += f"\n\n🎉 مناسبت‌های امروز در {country_fa}:\n{occ_text}"
+            elif not fixed:
+                out += f"\n\n🎉 امروز در {country_fa} مناسبت خاصی نیست."
+        except Exception as e: print(f"Occasions error: {e}")
+        return out
+    except Exception as e:
+        print(f"Date error: {e}"); return None
 def search_music(query):
     try:
         query_clean = re.sub(r'https?://\S+', '', query)
@@ -203,6 +283,8 @@ async def process_text(text, update, context):
         is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
         is_music = any(k in text for k in ["آهنگ", "موزیک", "ترانه", "music", "song", "دانلود", "آهنگ چیه"])
         is_weather = any(k in text for k in ["هوا", "آب و هوا", "آب‌وهوا", "weather", "هوای", "بارون", "باران", "دمای", "وضعیت", "پیش‌بینی", "پیشبینی", "ابری", "بارونی", "سرده", "گرمه"])
+        is_time = any(k in text for k in ["ساعت", "چنده", "time", "what time"]) and ("ساعت" in text or "چنده" in text or "time" in text.lower())
+        is_date = any(k in text for k in ["مناسبت", "چه روزیه", "چه روزی", "تاریخ امروز", "امروز چه", "جشن", "روز ملی", "تاریخ چنده", "امروز چنده", "چه خبره", "مناسبت امروز", "عید", "تاسوعا", "عاشورا", "نوروز", "یلدا", "کوروش"])
         tr = detect_translate(text)
         if tr and not urls:
             target, to_translate = tr
@@ -212,6 +294,17 @@ async def process_text(text, update, context):
                 ans = resp.choices[0].message.content.strip()
                 history = get_history(context); history.append({"role": "user", "content": f"ترجمه به {target}: {to_translate}"}); history.append({"role": "assistant", "content": ans}); context.user_data["last_q"] = to_translate; context.user_data["last_a"] = ans
                 await send_long(update.message, ans, reply_markup=get_keyboard()); return
+        if is_date and not urls:
+            await update.message.reply_text("دارم تاریخ و مناسبت‌های امروز رو چک میکنم... 📅")
+            d = get_date_info(text)
+            if d: await send_long(update.message, d, reply_markup=get_keyboard()); return
+            else: await update.message.reply_text("نتونستم تاریخ رو بگیرم، یه بار دیگه بگو: امروز در ایران چه مناسبتیه؟"); return
+        if is_time and not urls:
+            _city_preview = extract_city_name(text).replace("ساعت", "").replace("چنده", "").strip() or "تهران"
+            await update.message.reply_text(f"دارم ساعت {_city_preview} رو چک میکنم... 🕐")
+            t = get_time(text)
+            if t: await send_long(update.message, t, reply_markup=get_keyboard()); return
+            else: await update.message.reply_text("نتونستم ساعت رو بگیرم، یه بار دیگه بگو: ساعت آلمان چنده؟"); return
         if is_weather and not urls:
             _city_preview = extract_city_name(text) or "تهران"
             await update.message.reply_text(f"دارم هوای {_city_preview} رو چک میکنم...")
