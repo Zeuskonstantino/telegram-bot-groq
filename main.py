@@ -62,7 +62,6 @@ async def send_long(message_obj, text, reply_markup=None):
 
 
 TRANSLATE_PROMPT = "You are a translator. Translate accurately, keep tone. Only output translation."
-
 def detect_translate(text):
     t = (text or "").strip()
     m = re.match(r"^(?:ترجمه به|ترجمه|translate to)\s+(انگلیسی|english|فارسی|persian|روسی|russian|عربی|arabic|ترکی|turkish|چینی|chinese|فرانسوی|french|آلمانی|german|اسپانیایی|spanish)\s*[:\n]\s*(.+)$", t, re.DOTALL | re.IGNORECASE)
@@ -71,133 +70,86 @@ def detect_translate(text):
         mapping = {"انگلیسی": "English", "english": "English", "فارسی": "Persian", "persian": "Persian", "روسی": "Russian", "russian": "Russian", "عربی": "Arabic", "arabic": "Arabic", "ترکی": "Turkish", "turkish": "Turkish", "چینی": "Chinese", "chinese": "Chinese", "فرانسوی": "French", "french": "French", "آلمانی": "German", "german": "German", "اسپانیایی": "Spanish", "spanish": "Spanish"}
         return (mapping.get(target, "English"), m.group(2).strip())
     return None
-
-# --- هوای کل دنیا ---
-CITIES = {
-    "تهران": (35.6892, 51.3890), "مشهد": (36.2972, 59.6067), "اصفهان": (32.6546, 51.6679),
-    "شیراز": (29.5918, 52.5837), "تبریز": (38.0962, 46.2738), "کرج": (35.8400, 50.9391),
-    "قم": (34.6416, 50.8746), "اهواز": (31.3200, 48.6692), "کرمان": (30.2839, 57.0834),
-    "یزد": (31.8974, 54.3568), "رشت": (37.2808, 49.5832), "زاهدان": (29.4963, 60.8629),
-    "بندرعباس": (27.1832, 56.2666), "همدان": (34.7992, 48.5146), "ارومیه": (37.5527, 45.0760),
-    "کیش": (26.5570, 54.0194), "بوشهر": (28.9234, 50.8203),
-}
+CITIES = {"تهران": (35.6892, 51.3890), "مشهد": (36.2972, 59.6067), "اصفهان": (32.6546, 51.6679), "شیراز": (29.5918, 52.5837), "تبریز": (38.0962, 46.2738), "کرج": (35.8400, 50.9391), "قم": (34.6416, 50.8746), "اهواز": (31.3200, 48.6692), "کرمان": (30.2839, 57.0834), "یزد": (31.8974, 54.3568), "رشت": (37.2808, 49.5832), "زاهدان": (29.4963, 60.8629), "بندرعباس": (27.1832, 56.2666), "همدان": (34.7992, 48.5146), "ارومیه": (37.5527, 45.0760), "کیش": (26.5570, 54.0194), "بوشهر": (28.9234, 50.8203)}
 WEATHER_CODES = {0:"آسمون صاف",1:"کمی ابری",2:"نیمه ابری",3:"ابری",45:"مه",51:"نم‌نم بارون",55:"بارون",61:"بارون خفیف",63:"بارون",65:"بارون شدید",71:"برف خفیف",73:"برف",75:"برف شدید",80:"رگبار",95:"رعد و برق",99:"رعد و برق با تگرگ"}
 FA_CITY_ALIASES = {"آلماتی": "Almaty", "آلماتي": "Almaty", "الماتی": "Almaty", "استانبول": "Istanbul", "دبی": "Dubai", "دبى": "Dubai", "لندن": "London", "پاریس": "Paris", "برلین": "Berlin", "مسکو": "Moscow", "توکیو": "Tokyo", "نیویورک": "New York", "پکن": "Beijing", "دهلی": "Delhi", "باکو": "Baku", "تفلیس": "Tbilisi", "ایروان": "Yerevan", "دوشنبه": "Dushanbe", "تاشکند": "Tashkent", "بیشکک": "Bishkek", "عشق‌آباد": "Ashgabat"}
-
 def extract_city_name(text):
     t = text or ""
     for phrase in ["آب و هوا", "آب‌وهوا", "آب و هوای", "وضعیت هوا", "می خواستم بدونم که", "میخواستم بدونم", "میخوام بدونم", "پیش‌بینی هوا", "پیشبینی هوا"]:
         t = t.replace(phrase, " ")
     t = re.sub(r"[؟?.,!:؛]", " ", t)
-    stop = {"وضعیت", "هوای", "هوا", "چطوریه", "چطوره", "چطور", "چیه", "چجوریه", "فردا", "پس", "امروز", "پیش‌بینی", "پیشبینی", "weather", "tomorrow", "today", "forecast", "می", "خواستم", "بدونم", "که", "لطفا", "لطفاً", "بگو", "بده", "رو", "در", "به", "از", "شهر", "شهری", "city"}
+    stop = {"وضعیت", "هوای", "هوا", "چطوریه", "چطوره", "چطور", "چیه", "چجوریه", "فردا", "پس", "امروز", "پیش‌بینی", "پیشبینی", "weather", "tomorrow", "today", "forecast", "می", "خواستم", "بدونم", "که", "لطفا", "لطفاً", "بگو", "بده", "رو", "در", "به", "از", "شهر", "شهری", "city", "یه", "ی", "هست", "است", "هستش", "میشه", "می‌شه", "باشه", "کن", "ببینم", "ببین"}
     words = [w for w in t.split() if w not in stop]
     return words[-1] if words else "تهران"
-
 def geocode_city(city_name):
     candidates = [city_name]
-    if city_name in FA_CITY_ALIASES:
-        candidates.insert(0, FA_CITY_ALIASES[city_name])
+    if city_name in FA_CITY_ALIASES: candidates.insert(0, FA_CITY_ALIASES[city_name])
     for part in str(city_name).split():
-        if part not in candidates:
-            candidates.append(part)
+        if part not in candidates: candidates.append(part)
     for cand in candidates:
         for lang in ["fa", "en"]:
             try:
                 r = requests.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": cand, "count": 1, "language": lang, "format": "json"}, timeout=10)
                 results = r.json().get("results", [])
                 if results:
-                    first = results[0]
-                    name = first.get("name", cand)
-                    country = first.get("country", "")
-                    admin = first.get("admin1", "")
+                    first = results[0]; name = first.get("name", cand); country = first.get("country", ""); admin = first.get("admin1", "")
                     display = name
-                    if admin and admin != name:
-                        display += f" ({admin})"
-                    if country:
-                        display += f" - {country}"
+                    if admin and admin != name: display += f" ({admin})"
+                    if country: display += f" - {country}"
                     return {"lat": first["latitude"], "lon": first["longitude"], "display": display}
-            except Exception as e:
-                print(f"Geocode error for {cand}: {e}")
-                continue
+            except Exception as e: print(f"Geocode error for {cand}: {e}"); continue
     return None
-
 def get_weather(text):
     is_tomorrow = "فردا" in text or "tomorrow" in text
     is_day_after = "پس فردا" in text or "پس‌فردا" in text or "day after" in text.lower()
     city = None; display = None; lat = lon = None
     for c, (la, lo) in CITIES.items():
-        if c in text:
-            city = c; display = c; lat, lon = la, lo; break
+        if c in text: city = c; display = c; lat, lon = la, lo; break
     if city is None:
-        city_name = extract_city_name(text)
-        geo = geocode_city(city_name)
-        if geo:
-            lat, lon, display = geo["lat"], geo["lon"], geo["display"]; city = city_name
-        else:
-            city = "تهران"; display = "تهران"; lat, lon = CITIES["تهران"]
+        city_name = extract_city_name(text); geo = geocode_city(city_name)
+        if geo: lat, lon, display = geo["lat"], geo["lon"], geo["display"]; city = city_name
+        else: city = "تهران"; display = "تهران"; lat, lon = CITIES["تهران"]
     try:
         r = requests.get("https://api.open-meteo.com/v1/forecast", params={"latitude": lat, "longitude": lon, "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code,wind_speed_10m_max", "timezone": "auto", "forecast_days": 3}, timeout=10)
-        data = r.json()
-        daily = data.get("daily", {})
-        if is_day_after:
-            idx = 2; day_label = "پس‌فردا"
-        elif is_tomorrow:
-            idx = 1; day_label = "فردا"
-        else:
-            idx = 0; day_label = "امروز"
+        data = r.json(); daily = data.get("daily", {})
+        if is_day_after: idx = 2; day_label = "پس‌فردا"
+        elif is_tomorrow: idx = 1; day_label = "فردا"
+        else: idx = 0; day_label = "امروز"
         dates = daily.get("time", [])
-        if len(dates) <= idx:
-            return None
+        if len(dates) <= idx: return None
         wcode = daily.get("weather_code") or daily.get("weathercode") or []
         desc = WEATHER_CODES.get(wcode[idx] if len(wcode) > idx else -1, "متغیر")
         wind_list = daily.get("wind_speed_10m_max") or daily.get("windspeed_10m_max") or [0]
         return f"هواي {day_label} {display} ({dates[idx]}):\n\n{desc}\nدما: {daily['temperature_2m_min'][idx]} تا {daily['temperature_2m_max'][idx]} درجه\nبارش: {daily['precipitation_sum'][idx]} ميلي‌متر\nباد: {wind_list[idx]} کيلومتر بر ساعت"
-    except Exception as e:
-        print(f"Weather error: {e}")
-        return None
-
-# --- موزیک: فقط iTunes ---
+    except Exception as e: print(f"Weather error: {e}"); return None
 def search_music(query):
     try:
         query_clean = re.sub(r'https?://\S+', '', query)
         query_clean = query_clean.replace("آهنگ", "").replace("موزیک", "").replace("ترانه", "").replace("این آهنگ چیه", "").replace("پیدا کن", "").strip()
-        if not query_clean:
-            return None
-        url = "https://itunes.apple.com/search"
-        params = {"term": query_clean, "media": "music", "limit": 3, "country": "US", "lang": "fa"}
-        r = requests.get(url, params=params, timeout=10)
+        if not query_clean: return None
+        r = requests.get("https://itunes.apple.com/search", params={"term": query_clean, "media": "music", "limit": 3, "country": "US", "lang": "fa"}, timeout=10)
         data = r.json()
-        if data.get("resultCount", 0) == 0:
-            return None
+        if data.get("resultCount", 0) == 0: return None
         out = "🎵 **پیدا کردم! (iTunes)**\n\n"
         for item in data["results"]:
             out += f"🎤 **آهنگ:** {item.get('trackName', '?')}\n👤 **خواننده:** {item.get('artistName', '?')}\n💿 **آلبوم:** {item.get('collectionName', '?')}\n🔗 **لینک اپل موزیک:** {item.get('trackViewUrl', '')}\n🎧 **پیشنمایش 30 ثانیه:** {item.get('previewUrl', '')}\n\n---\n\n"
         return out
-    except Exception as e:
-        print(f"Music error: {e}")
-        return None
-
-# --- عکس: OCR + ترجمه به فارسی ---
+    except Exception as e: print(f"Music error: {e}"); return None
 def ocr_photo(path):
     text_out = ""
     if HAS_RAPIDOCR:
         try:
             result, _ = _rapid(path)
-            if result:
-                text_out = "\n".join([line[1] for line in result])
-        except Exception as e:
-            print(f"RapidOCR error: {e}")
+            if result: text_out = "\n".join([line[1] for line in result])
+        except Exception as e: print(f"RapidOCR error: {e}")
     if not text_out.strip():
         try:
             with open(path, "rb") as f:
                 r = requests.post("https://api.ocr.space/parse/image", files={"file": f}, data={"apikey": OCR_KEY, "OCREngine": "2", "scale": True}, timeout=30)
             parsed = r.json().get("ParsedResults", [])
-            if parsed:
-                text_out = parsed[0].get("ParsedText", "")
-        except Exception as e:
-            print(f"OCR.space error: {e}")
+            if parsed: text_out = parsed[0].get("ParsedText", "")
+        except Exception as e: print(f"OCR.space error: {e}")
     return text_out.strip()
-
 def fetch_url_text(url):
     try:
         headers = {"User-Agent": "Mozilla/5.0"}
@@ -258,22 +210,14 @@ async def process_text(text, update, context):
                 await update.message.reply_text(f"دارم به {target} ترجمه میکنم...")
                 resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=[{"role": "system", "content": TRANSLATE_PROMPT}, {"role": "user", "content": f"Translate this text to {target}. Only output the translation:\n\n{to_translate}"}])
                 ans = resp.choices[0].message.content.strip()
-                history = get_history(context)
-                history.append({"role": "user", "content": f"ترجمه به {target}: {to_translate}"})
-                history.append({"role": "assistant", "content": ans})
-                context.user_data["last_q"] = to_translate; context.user_data["last_a"] = ans
-                await send_long(update.message, ans, reply_markup=get_keyboard())
-                return
+                history = get_history(context); history.append({"role": "user", "content": f"ترجمه به {target}: {to_translate}"}); history.append({"role": "assistant", "content": ans}); context.user_data["last_q"] = to_translate; context.user_data["last_a"] = ans
+                await send_long(update.message, ans, reply_markup=get_keyboard()); return
         if is_weather and not urls:
             _city_preview = extract_city_name(text) or "تهران"
             await update.message.reply_text(f"دارم هوای {_city_preview} رو چک میکنم...")
             w = get_weather(text)
-            if w:
-                await send_long(update.message, w, reply_markup=get_keyboard())
-                return
-            else:
-                await update.message.reply_text("نتونستم هوا رو بگیرم، یه بار دیگه بگو: هوای تهران فردا چطوره؟")
-                return
+            if w: await send_long(update.message, w, reply_markup=get_keyboard()); return
+            else: await update.message.reply_text("نتونستم هوا رو بگیرم، یه بار دیگه بگو: هوای تهران فردا چطوره؟"); return
         if is_music and not urls:
             await update.message.reply_text("دارم سرچ میکنم... 🎵⚡")
             music_result = search_music(text)
@@ -333,15 +277,12 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         txt = ocr_photo(path)
         try: os.remove(path)
         except: pass
-        if not txt:
-            await update.message.reply_text("هیچی تو عکس پیدا نکردم! 😅")
-            return
+        if not txt: await update.message.reply_text("هیچی تو عکس پیدا نکردم! 😅"); return
         await update.message.reply_text(f"📝 تو عکس نوشته:\n\n{txt}")
         resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=[{"role": "system", "content": "تو مترجم هستی. متن عکس رو به فارسی روان ترجمه کن و بگو یعنی چی. کوتاه و واضح."}, {"role": "user", "content": txt}])
         ans = resp.choices[0].message.content
         await send_long(update.message, f"🇮🇷 به فارسی یعنی:\n\n{ans}", reply_markup=get_keyboard())
-    except Exception as e:
-        await update.message.reply_text(f"خطا در عکس: {e}")
+    except Exception as e: await update.message.reply_text(f"خطا در عکس: {e}")
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
@@ -389,13 +330,10 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e: await q.edit_message_text(f"خطا: {e}")
 
 async def on_error(update, context):
-    # ارور Conflict یعنی نسخه قدیمی هنوز خاموش نشده - طبیعیه، نذار لاگ رو پر کنه
     err = str(context.error)
     if "Conflict" in err or "terminated by other" in err:
-        print("Conflict: نسخه قدیمی هنوز روشنه، صبر میکنم تا بمیره...")
-        return
+        print("Conflict: نسخه قدیمی هنوز روشنه، صبر میکنم تا بمیره..."); return
     print(f"Bot error: {err}")
-
 app = Application.builder().token(TOKEN).build()
 app.add_error_handler(on_error)
 app.add_handler(CommandHandler("start", start))
@@ -405,16 +343,6 @@ app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
 app.add_handler(CallbackQueryHandler(button_click))
 
 if __name__ == "__main__":
-    try:
-        asyncio.set_event_loop(asyncio.new_event_loop())
-    except: pass
-    # اول وبهوک قدیمی رو پاک کن تا هیچ جای دیگه‌ای ربات رو نگیره
-    import asyncio as _aio
-    try:
-        _loop = _aio.new_event_loop()
-        _aio.set_event_loop(_loop)
-        _loop.run_until_complete(app.bot.delete_webhook(drop_pending_updates=True))
-        _loop.close()
-    except Exception as e:
-        print(f"delete_webhook: {e}")
+    # نکته مهم: هیچ event loop دستی نساز! run_polling خودش loop می‌سازه.
+    # delete_webhook دستی هم نزن! drop_pending_updates=True خودش انجامش میده.
     app.run_polling(drop_pending_updates=True, allowed_updates=["message", "callback_query"], poll_interval=2.0, timeout=30)
