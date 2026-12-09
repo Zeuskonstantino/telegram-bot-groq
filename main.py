@@ -1,4 +1,4 @@
-import os, threading, asyncio, re, requests, base64, time
+import os, threading, asyncio, re, requests, base64, time, hashlib, hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from bs4 import BeautifulSoup
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -35,11 +35,64 @@ def vt_scan_url(url):
                 return f"🔍 اسکن لینک تموم شد:\n🔗 {url}\n\n" + vt_format_stats(attrs.get("stats", {}))
         return "⏳ اسکن هنوز تموم نشده، ۱ دقیقه دیگه دوباره بگو: اسکن کن " + url
     except Exception as e: return f"خطا در اسکن لینک: {e}"
+def vt_check_by_hash(sha256, filename="file"):
+    """فایل بزرگ رو بدون آپلود، فقط با هش (اثر انگشت) چک می‌کنه. اگه قبلا کسی همین فایل رو اسکن کرده باشه، نتیجه رو میده."""
+    if not VT_API_KEY: return None
+    try:
+        r = requests.get(f"https://www.virustotal.com/api/v3/files/{sha256}", headers=vt_headers(), timeout=20)
+        if r.status_code == 404: return None
+        if r.status_code != 200: return None
+        attrs = r.json().get("data", {}).get("attributes", {})
+        stats = attrs.get("last_analysis_stats", {})
+        if not stats: return None
+        return f"🔍 نتیجه اسکن از روی اثر انگشت فایل (بدون آپلود):\n📁 {filename}\n🔑 SHA256: {sha256[:16]}...\n\n" + vt_format_stats(stats) + "\n\n💡 این فایل قبلا توسط یکی دیگه توی VirusTotal اسکن شده بود، پس بدون آپلود نتیجه رو گرفتم!"
+    except Exception as e:
+        print(f"Hash check error: {e}"); return None
+
 def vt_scan_file(path, filename="file"):
     if not VT_API_KEY: return "❌ کلید VirusTotal تنظیم نشده! توی رندر بذار: VT_API_KEY"
     try:
+        # اول با هش فایل چک کن: اگه این فایل قبلا توی VirusTotal اسکن شده (مثل فایل‌های معروف گیت‌هاب)، نتیجه آماده رو فوری بگیر!
+        # اینجوری دیگه لازم نیست ۲ دقیقه صبر کنیم!
+        try:
+            h = hashlib.sha256()
+            with open(path, "rb") as hf:
+                for chunk in iter(lambda: hf.read(8192), b""):
+                    h.update(chunk)
+            sha = h.hexdigest()
+            r0 = requests.get(f"https://www.virustotal.com/api/v3/files/{sha}", headers=vt_headers(), timeout=20)
+            if r0.status_code == 200:
+                attrs0 = r0.json().get("data", {}).get("attributes", {})
+                stats0 = attrs0.get("last_analysis_stats", {})
+                if stats0:
+                    return f"🔍 اسکن فایل تموم شد (نتیجه آماده از قبل بود!):\n📁 {filename}\n\n" + vt_format_stats(stats0)
+        except Exception as e:
+            print(f"VT hash lookup error: {e}")
         size = os.path.getsize(path)
-        if size > 32 * 1024 * 1024: return "❌ فایل بزرگ‌تر از ۳۲ مگابایته! نسخه رایگان VirusTotal فقط تا ۳۲ مگ رو اسکن می‌کنه."
+        size_mb = size / (1024 * 1024)
+        if size > 32 * 1024 * 1024:
+            # فایل بزرگ: اول با هش چک کن، اگه قبلا اسکن شده بود، بدون آپلود نتیجه رو بده
+            h = hashlib.sha256()
+            with open(path, "rb") as ff:
+                while True:
+                    chunk = ff.read(8 * 1024 * 1024)
+                    if not chunk: break
+                    h.update(chunk)
+            sha = h.hexdigest()
+            by_hash = vt_check_by_hash(sha, filename)
+            if by_hash: return by_hash
+            return (f"📁 فایلت {size_mb:.1f} مگابایته - خیلی بزرگه!\n\n"
+                    f"❌ خودم نمی‌تونم آپلودش کنم، چون:\n"
+                    f"• خود VirusTotal نسخه رایگان فقط تا ۳۲ مگ آپلود قبول می‌کنه\n"
+                    f"• خود تلگرام هم به ربات‌ها اجازه دانلود بیشتر از ۲۰ مگ رو نمیده\n\n"
+                    f"✅ ولی این کار رو کردم:\n"
+                    f"• اثر انگشت فایلت رو گرفتم و توی VirusTotal چک کردم\n"
+                    f"• متاسفانه هنوز هیچ‌کس این فایل رو توی VirusTotal اسکن نکرده\n\n"
+                    f"🔑 اثر انگشت فایل (SHA256):\n`{sha}`\n\n"
+                    f"👉 چیکار کنی؟\n"
+                    f"1. برو توی سایت virustotal.com و خودت فایل رو آپلود کن (اونجا تا ۶۵۰ مگ قبول می‌کنه)\n"
+                    f"2. یا لینک دانلود همین فایل رو بفرست توی ربات، تا لینکش رو اسکن کنم")
+
         with open(path, "rb") as f:
             r = requests.post("https://www.virustotal.com/api/v3/files", headers=vt_headers(), files={"file": (filename, f)}, timeout=60)
         if r.status_code not in (200, 201): return f"❌ خطا در ارسال فایل به VirusTotal: {r.status_code}"
@@ -59,11 +112,30 @@ def is_file_url(url):
     return low.endswith(FILE_EXTS)
 def vt_scan_link_file(url):
     try:
-        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+        # اول فقط هدر رو بگیر، کل فایل رو توی حافظه نبر!
+        head = requests.head(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15, allow_redirects=True)
+        clen = head.headers.get("Content-Length")
+        if clen:
+            size_mb = int(clen) / (1024 * 1024)
+            if size_mb > 32:
+                return (f"📥 لینک فایل رو چک کردم: حجمش {size_mb:.1f} مگابایته!\n"
+                        f"❌ برای آپلود به VirusTotal خیلی بزرگه (سقف رایگان ۳۲ مگه)\n"
+                        f"✅ ولی اسکن خود لینک که بالا انجام شد معتبره! اگه لینک تمیز باشه، یعنی سایتش تمیزه.\n"
+                        f"👉 برای اسکن خود فایل، برو توی virustotal.com و فایل رو خودت آپلود کن (اونجا تا ۶۵۰ مگ قبول می‌کنه)")
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30, stream=True)
         if r.status_code != 200: return None
         ctype = r.headers.get("Content-Type", "").lower()
         if "text/html" in ctype and not is_file_url(url): return None
-        if len(r.content) > 32 * 1024 * 1024: return "❌ فایل لینک بزرگ‌تر از ۳۲ مگابایته!"
+        # استریم بخون، بیشتر از ۳۲ مگ رو نبر توی حافظه
+        content = b""
+        for chunk in r.iter_content(chunk_size=1024*1024):
+            if not chunk: continue
+            content += chunk
+            if len(content) > 32 * 1024 * 1024: return "❌ فایل لینک بزرگ‌تر از ۳۲ مگابایته! اسکن لینک بالا معتبره."
+        r_content = content
+        # برای سازگاری با ادامه کد، یه آبجکت ساده می‌سازیم
+        class _R: pass
+        r = _R(); r.content = r_content
         fname = url.split("/")[-1].split("?")[0] or "downloaded_file"
         path = f"link_{fname}"
         with open(path, "wb") as f: f.write(r.content)
