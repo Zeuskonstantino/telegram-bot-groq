@@ -615,17 +615,36 @@ def decode_qr_from_bytes(img_bytes):
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is None: return []
         det = cv2.QRCodeDetector()
+        # نسخه‌های مختلف عکس رو امتحان کن - برای QR های شلوغ / تار / کوچیک
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        variants = [img, gray]
         try:
-            ok, texts, _, _ = det.detectAndDecodeMulti(img)
-            if ok and texts:
-                return [t for t in texts if t]
+            _, th = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            variants.append(th)
+            variants.append(cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 51, 10))
+            variants.append(cv2.bitwise_not(gray))
         except Exception: pass
-        data, _, _ = det.detectAndDecode(img)
-        if data: return [data]
+        for base in variants:
+            for scale in [1.0, 2.0, 3.0, 0.5]:
+                try:
+                    test = base if scale == 1.0 else cv2.resize(base, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+                    try:
+                        ok, texts, _, _ = det.detectAndDecodeMulti(test)
+                        if ok and texts:
+                            out = [t for t in texts if t]
+                            if out: return out
+                    except Exception: pass
+                    data, _, _ = det.detectAndDecode(test)
+                    if data: return [data]
+                except Exception: continue
+        # تلاش آخر با pyzbar اگه نصب بود
         try:
-            big = cv2.resize(img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-            data2, _, _ = det.detectAndDecode(big)
-            if data2: return [data2]
+            from pyzbar.pyzbar import decode as _zbar
+            for d in _zbar(gray):
+                try:
+                    t = d.data.decode("utf-8", errors="ignore")
+                    if t: return [t]
+                except Exception: pass
         except Exception: pass
         return []
     except Exception as e:
@@ -1047,11 +1066,23 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
+    await update.message.reply_text("دارم عکس رو می‌خونم... 📷🔍")
+    img_bytes = None
+    last_err = ""
+    for attempt in range(3):
+        try:
+            photo = update.message.photo[-1]
+            f = await context.bot.get_file(photo.file_id)
+            img_bytes = bytes(await f.download_as_bytearray())
+            break
+        except Exception as e:
+            last_err = str(e)
+            print(f"photo download retry {attempt+1}: {e}")
+            await asyncio.sleep(1)
+    if img_bytes is None:
+        await update.message.reply_text(f"⚠️ دانلود عکس تایم‌اوت خورد (اینترنت تلگرام کند بود)!\n\nدوباره همون عکس رو بفرست، این دفعه می‌خونمش! 🙏\n(خطا: {last_err})")
+        return
     try:
-        await update.message.reply_text("دارم عکس رو می‌خونم... 📷🔍")
-        photo = update.message.photo[-1]
-        f = await context.bot.get_file(photo.file_id)
-        img_bytes = bytes(await f.download_as_bytearray())
         results = decode_qr_from_bytes(img_bytes)
         if not results:
             await update.message.reply_text("❌ توی این عکس QR پیدا نکردم!\n\n💡 نکته‌ها:\n• عکس رو از نزدیک‌تر و بدون برش بفرست\n• نور صفحه رو زیاد کن\n• اگه عکس تاره، دوباره اسکرین‌شات بگیر و بفرست\n• یا عکس رو به صورت فایل (File) بفرست تا فشرده نشه!")
@@ -1059,7 +1090,7 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for d in results:
             await send_long(update.message, format_qr_result(d), reply_markup=get_keyboard())
     except Exception as e:
-        await update.message.reply_text(f"خطا در خوندن عکس: {e}")
+        await update.message.reply_text(f"خطا در خوندن عکس: {e} - دوباره بفرستش!")
 
 async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
@@ -1069,8 +1100,16 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not any(name.endswith(ext) for ext in [".jpg", ".jpeg", ".png", ".webp", ".bmp"]):
             return
         await update.message.reply_text("دارم فایل عکس رو می‌خونم... 📷🔍")
-        f = await context.bot.get_file(doc.file_id)
-        img_bytes = bytes(await f.download_as_bytearray())
+        img_bytes = None
+        for _ in range(3):
+            try:
+                f = await context.bot.get_file(doc.file_id)
+                img_bytes = bytes(await f.download_as_bytearray())
+                break
+            except Exception: await asyncio.sleep(1)
+        if img_bytes is None:
+            await update.message.reply_text("⚠️ دانلود فایل تایم‌اوت خورد! دوباره بفرستش!")
+            return
         results = decode_qr_from_bytes(img_bytes)
         if not results:
             await update.message.reply_text("❌ توی این فایل QR پیدا نکردم!")
@@ -1086,8 +1125,6 @@ app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 app.add_handler(MessageHandler(filters.VOICE, voice_handler))
 app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
 app.add_handler(MessageHandler(filters.Document.IMAGE, document_handler))
-app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
-app.add_handler(MessageHandler(filters.Document.ALL, document_handler))
 app.add_handler(MessageHandler(filters.VIDEO | filters.AUDIO | filters.VIDEO_NOTE | filters.Sticker.ALL, media_file_handler))
 app.add_handler(CallbackQueryHandler(button_click))
 
