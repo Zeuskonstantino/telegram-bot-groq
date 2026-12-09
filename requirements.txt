@@ -6,3 +6,4 @@ Pillow
 rapidocr-onnxruntime
 jdatetime
 opencv-python-headless
+qrcode
