@@ -345,4 +345,6 @@ app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
 app.add_handler(CallbackQueryHandler(button_click))
 
 if __name__ == "__main__":
+    # پایتون 3.14 خودش loop نمی‌سازه! باید خودمون بسازیم و باز بذاریمش - هرگز نبندیمش!
+    asyncio.set_event_loop(asyncio.new_event_loop())
     app.run_polling(drop_pending_updates=True, allowed_updates=["message", "callback_query"], poll_interval=2.0, timeout=30)
