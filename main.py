@@ -1,4 +1,4 @@
-import os, threading, asyncio, re, requests, base64, time
+import os, threading, asyncio, re, requests, base64, time, hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from bs4 import BeautifulSoup
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -8,6 +8,116 @@ from groq import Groq
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 ALLOWED_USER_ID = 116430854
+VT_API_KEY = os.getenv("VT_API_KEY", "")
+def vt_headers():
+    return {"x-apikey": VT_API_KEY}
+def vt_format_stats(stats):
+    mal = stats.get("malicious", 0); susp = stats.get("suspicious", 0); harmless = stats.get("harmless", 0); undet = stats.get("undetected", 0); timeout = stats.get("timeout", 0)
+    total = mal + susp + harmless + undet + timeout
+    if mal > 0: verdict = "🚨 خطرناک! این لینک / فایل آلوده‌ست! بازش نکن!"
+    elif susp > 0: verdict = "⚠️ مشکوک! با احتیاط باز کن!"
+    else: verdict = "✅ تمیز به نظر میاد! هیچ آنتی‌ویروسی چیزی پیدا نکرد."
+    return f"{verdict}\n\n📊 نتایج اسکن (از {total} موتور آنتی‌ویروس):\n🔴 مخرب: {mal}\n🟠 مشکوک: {susp}\n🟢 سالم: {harmless}\n⚪ پیدا نکرد: {undet}"
+def vt_scan_url(url):
+    if not VT_API_KEY: return "❌ کلید VirusTotal تنظیم نشده! توی رندر بذار: VT_API_KEY"
+    try:
+        r = requests.post("https://www.virustotal.com/api/v3/urls", headers=vt_headers(), data={"url": url}, timeout=20)
+        if r.status_code not in (200, 201): return f"❌ خطا در ارسال لینک به VirusTotal: {r.status_code}"
+        analysis_id = r.json().get("data", {}).get("id", "")
+        for _ in range(8):
+            time.sleep(5)
+            r2 = requests.get(f"https://www.virustotal.com/api/v3/analyses/{analysis_id}", headers=vt_headers(), timeout=20)
+            if r2.status_code != 200: continue
+            attrs = r2.json().get("data", {}).get("attributes", {})
+            if attrs.get("status") == "completed":
+                return f"🔍 اسکن لینک تموم شد:\n🔗 {url}\n\n" + vt_format_stats(attrs.get("stats", {}))
+        return "⏳ اسکن هنوز تموم نشده، ۱ دقیقه دیگه دوباره بگو: اسکن کن " + url
+    except Exception as e: return f"خطا در اسکن لینک: {e}"
+def vt_check_by_hash(sha256, filename="file"):
+    if not VT_API_KEY: return None
+    try:
+        r = requests.get(f"https://www.virustotal.com/api/v3/files/{sha256}", headers=vt_headers(), timeout=20)
+        if r.status_code == 404: return None
+        if r.status_code != 200: return None
+        attrs = r.json().get("data", {}).get("attributes", {})
+        stats = attrs.get("last_analysis_stats", {})
+        if not stats: return None
+        return f"🔍 نتیجه اسکن از روی اثر انگشت فایل (بدون آپلود):\n📁 {filename}\n🔑 SHA256: {sha256[:16]}...\n\n" + vt_format_stats(stats)
+    except Exception as e:
+        print(f"Hash check error: {e}"); return None
+def vt_scan_file(path, filename="file"):
+    if not VT_API_KEY: return "❌ کلید VirusTotal تنظیم نشده! توی رندر بذار: VT_API_KEY"
+    try:
+        try:
+            h = hashlib.sha256()
+            with open(path, "rb") as hf:
+                for chunk in iter(lambda: hf.read(8192), b""):
+                    h.update(chunk)
+            sha = h.hexdigest()
+            r0 = requests.get(f"https://www.virustotal.com/api/v3/files/{sha}", headers=vt_headers(), timeout=20)
+            if r0.status_code == 200:
+                attrs0 = r0.json().get("data", {}).get("attributes", {})
+                stats0 = attrs0.get("last_analysis_stats", {})
+                if stats0:
+                    return f"🔍 اسکن فایل تموم شد (نتیجه آماده از قبل بود!):\n📁 {filename}\n\n" + vt_format_stats(stats0)
+        except Exception as e:
+            print(f"VT hash lookup error: {e}")
+        size = os.path.getsize(path)
+        if size > 32 * 1024 * 1024:
+            h = hashlib.sha256()
+            with open(path, "rb") as ff:
+                while True:
+                    chunk = ff.read(8 * 1024 * 1024)
+                    if not chunk: break
+                    h.update(chunk)
+            sha = h.hexdigest()
+            by_hash = vt_check_by_hash(sha, filename)
+            if by_hash: return by_hash
+            return f"📁 فایلت خیلی بزرگه! اثر انگشت: `{sha}` - برو توی virustotal.com خودت آپلود کن"
+        with open(path, "rb") as f:
+            r = requests.post("https://www.virustotal.com/api/v3/files", headers=vt_headers(), files={"file": (filename, f)}, timeout=60)
+        if r.status_code not in (200, 201): return f"❌ خطا در ارسال فایل به VirusTotal: {r.status_code}"
+        analysis_id = r.json().get("data", {}).get("id", "")
+        for _ in range(12):
+            time.sleep(10)
+            r2 = requests.get(f"https://www.virustotal.com/api/v3/analyses/{analysis_id}", headers=vt_headers(), timeout=20)
+            if r2.status_code != 200: continue
+            attrs = r2.json().get("data", {}).get("attributes", {})
+            if attrs.get("status") == "completed":
+                return f"🔍 اسکن فایل تموم شد:\n📁 {filename}\n\n" + vt_format_stats(attrs.get("stats", {}))
+        return "⏳ اسکن فایل هنوز تموم نشده. ۱ دقیقه دیگه دوباره همین فایل رو بفرست."
+    except Exception as e: return f"خطا در اسکن فایل: {e}"
+FILE_EXTS = (".apk", ".exe", ".msi", ".dmg", ".ipa", ".zip", ".rar", ".7z", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".mp3", ".mp4", ".mkv", ".bat", ".scr", ".jar", ".iso", ".tar", ".gz")
+def is_file_url(url):
+    low = url.lower().split("?")[0].split("#")[0]
+    return low.endswith(FILE_EXTS)
+def vt_scan_link_file(url):
+    try:
+        head = requests.head(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15, allow_redirects=True)
+        clen = head.headers.get("Content-Length")
+        if clen:
+            size_mb = int(clen) / (1024 * 1024)
+            if size_mb > 32:
+                return f"📥 لینک فایل رو چک کردم: حجمش {size_mb:.1f} مگابایته! برای آپلود به VirusTotal خیلی بزرگه."
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30, stream=True)
+        if r.status_code != 200: return None
+        ctype = r.headers.get("Content-Type", "").lower()
+        if "text/html" in ctype and not is_file_url(url): return None
+        content = b""
+        for chunk in r.iter_content(chunk_size=1024*1024):
+            if not chunk: continue
+            content += chunk
+            if len(content) > 32 * 1024 * 1024: return "❌ فایل لینک بزرگ‌تر از ۳۲ مگابایته!"
+        fname = url.split("/")[-1].split("?")[0] or "downloaded_file"
+        path = f"link_{fname}"
+        with open(path, "wb") as f: f.write(content)
+        res = vt_scan_file(path, fname)
+        try: os.remove(path)
+        except: pass
+        return f"📥 فایل رو از روی لینک دانلود کردم و اسکن کردم:\n{res}"
+    except Exception as e:
+        print(f"Link file scan error: {e}"); return None
+
 
 # --- Spotify ---
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
@@ -80,6 +190,398 @@ def keep_alive():
     threading.Thread(target=lambda: HTTPServer(("0.0.0.0", port), H).serve_forever(), daemon=True).start()
 keep_alive()
 
+# ---------- مبدل ریال <-> تومان ----------
+def fa_num_to_words(n):
+    try: n = int(n)
+    except: return ""
+    if n == 0: return "صفر"
+    if n < 0: return "منفی " + fa_num_to_words(-n)
+    ones = ["", "یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت", "نه"]
+    tens = ["", "ده", "بیست", "سی", "چهل", "پنجاه", "شصت", "هفتاد", "هشتاد", "نود"]
+    teens = ["ده", "یازده", "دوازده", "سیزده", "چهارده", "پانزده", "شانزده", "هفده", "هجده", "نوزده"]
+    hundreds = ["", "یکصد", "دویست", "سیصد", "چهارصد", "پانصد", "ششصد", "هفتصد", "هشتصد", "نهصد"]
+    scales = ["", "هزار", "میلیون", "میلیارد", "تریلیون", "کوادریلیون", "کوینتیلیون", "سکستیلیون", "سپتیلیون", "اکتیلیون", "نونیلیون", "دسیلیون"]
+    def three_digits(num):
+        h = num // 100; t = (num % 100) // 10; o = num % 10
+        parts = []
+        if h: parts.append(hundreds[h])
+        if t == 1: parts.append(teens[o])
+        else:
+            if t: parts.append(tens[t])
+            if o: parts.append(ones[o])
+        return " و ".join(parts)
+    groups = []
+    tmp = n
+    while tmp > 0:
+        groups.append(tmp % 1000); tmp //= 1000
+    out = []
+    for i, g in enumerate(groups):
+        if g == 0: continue
+        w = three_digits(g)
+        if i == 0: out.append(w)
+        elif g == 1 and i == 1: out.append("هزار")
+        elif i < len(scales): out.append(w + " " + scales[i] if w else scales[i])
+        else: out.append(w + f" × 10^{i*3}")
+    return " و ".join(reversed(out))
+def fmt_dec(d):
+    # Decimal -> "7,394,821,500.75" بدون نماد علمی E
+    from decimal import Decimal, getcontext
+    getcontext().prec = 60
+    s = format(Decimal(str(d).replace(",","").replace("،","")), "f")
+    if "." in s:
+        ip, fp = s.split(".", 1); fp = fp.rstrip("0")
+        return f"{int(ip):,}" + (f".{fp}" if fp else "")
+    return f"{int(s):,}"
+def fa_decimal_to_words(num_str):
+    # "123456789012.75" -> "یکصد و بیست و سه میلیارد ... ممیز هفتاد و پنج صدم"
+    from decimal import Decimal
+    num_str = format(Decimal(str(num_str).replace(",","").replace("،","").translate(FA_DIGITS)), "f") if str(num_str).replace(",","").replace("،","").translate(FA_DIGITS).strip() not in ("", ".") else "0"
+    if "." not in num_str and "/" not in num_str and "٫" not in num_str:
+        return fa_num_to_words(int(num_str)) if num_str else ""
+    for sep in (".", "/", "٫"):
+        if sep in num_str:
+            ip, fp = num_str.split(sep, 1); break
+    ip = ip or "0"; fp = (fp or "0").rstrip("0") or "0"
+    int_words = fa_num_to_words(int(ip)) if int(ip) != 0 else "صفر"
+    frac_val = int(fp)
+    frac_words = fa_num_to_words(frac_val)
+    unit_frac = {1: "دهم", 2: "صدم", 3: "هزارم", 4: "ده‌هزارم"}.get(len(fp), "دهم")
+    return f"{int_words} ممیز {frac_words} {unit_frac}"
+def fa_decimal_to_words_simple(num_str):
+    return fa_decimal_to_words(num_str)
+
+FA_WORD_NUM = {"یک":1,"دو":2,"سه":3,"چهار":4,"پنج":5,"شش":6,"هفت":7,"هشت":8,"نه":9,"ده":10,"یازده":11,"دوازده":12,"سیزده":13,"چهارده":14,"پانزده":15,"شانزده":16,"هفده":17,"هجده":18,"نوزده":19,"بیست":20,"سی":30,"چهل":40,"پنجاه":50,"شصت":60,"هفتاد":70,"هشتاد":80,"نود":90,"صد":100,"یکصد":100,"دویست":200,"سیصد":300,"چهارصد":400,"پانصد":500,"ششصد":600,"هفتصد":700,"هشتصد":800,"نهصد":900,"هزار":1000,"میلیون":1000000,"میلیارد":1000000000,"تریلیون":1000000000000,"کوادریلیون":1000000000000000,"کوینتیلیون":1000000000000000000,"سکستیلیون":1000000000000000000000,"سپتیلیون":1000000000000000000000000,"اکتیلیون":1000000000000000000000000000,"نونیلیون":1000000000000000000000000000000,"دسیلیون":1000000000000000000000000000000000}
+FA_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹","0123456789")
+def fa_words_to_num(text):
+    toks = re.findall(r'[\u0600-\u06FF]+', text)
+    vals = [FA_WORD_NUM.get(t) for t in toks if t != "و"]
+    vals = [v for v in vals if v is not None]
+    if not vals: return None
+    result = 0; current = 0
+    for v in vals:
+        if v >= 1000:
+            if current == 0: current = 1
+            current *= v; result += current; current = 0
+        else: current += v
+    return result + current
+def convert_words_or_number(text):
+    low = text
+    if "به عدد" in low:
+        unit = "ریال" if "ریال" in low else ("تومان" if ("تومان" in low or "تومن" in low) else "")
+        num = fa_words_to_num(low)
+        if num is not None and unit:
+            if unit == "ریال":
+                eq_num = num // 10 if num % 10 == 0 else num / 10
+                eq_str = f"{eq_num:,}" if isinstance(eq_num, int) else f"{eq_num:,.1f}"
+                eq_words = fa_num_to_words(int(eq_num)) if num % 10 == 0 else f"{fa_num_to_words(int(eq_num))} و نیم"
+                return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n= {num:,} ریال\n= {fa_num_to_words(num)} ریال\n\n💱 معادلش:\n= {eq_str} تومان\n= {eq_words} تومان")
+            else:
+                eq_num = num * 10
+                return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n= {num:,} تومان\n= {fa_num_to_words(num)} تومان\n\n💱 معادلش:\n= {eq_num:,} ریال\n= {fa_num_to_words(eq_num)} ریال")
+        if num is not None:
+            return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n\n⚠️ واحد رو نگفتی! پس هر دو رو میگم:\n\n💰 اگه منظورت تومانه:\n= {num:,} تومان (= {num*10:,} ریال)\n\n💰 اگه منظورت ریاله:\n= {num:,} ریال (= {num//10 if num%10==0 else num/10:,} تومان)\n\n👉 دفعه بعد بگو: ... تومان به عدد / ... ریال به عدد")
+        return None
+    if "به حروف" in low:
+        m = re.search(r'([\d,،۰-۹]+(?:[./٫][\d۰-۹]+)?)\s*(دسیلیون|نونیلیون|اکتیلیون|سپتیلیون|سکستیلیون|کوینتیلیون|کوادریلیون|میلیارد|تریلیون|میلیون|هزار)?', low)
+        if not m: return None
+        base_str = m.group(1).replace(",","").replace("،","").translate(FA_DIGITS)
+        # جدا کردن صحیح و اعشار: 123.75 -> 123 + .75
+        if any(s in base_str for s in (".", "/", "٫")):
+            for _s in (".", "/", "٫"):
+                if _s in base_str: _ip, _fp = base_str.split(_s, 1); break
+            base_int = int(_ip or "0"); base_frac = _fp or "0"
+        else:
+            base_int = int(base_str); base_frac = ""
+        base = base_int
+        scale_word = m.group(2) or ""
+        mult = {"هزار":1000,"میلیون":1000000,"میلیارد":1000000000,"تریلیون":1000000000000,"کوادریلیون":1000000000000000,"کوینتیلیون":1000000000000000000,"سکستیلیون":1000000000000000000000,"سپتیلیون":1000000000000000000000000,"اکتیلیون":1000000000000000000000000000,"نونیلیون":1000000000000000000000000000000,"دسیلیون":1000000000000000000000000000000000}.get(scale_word,1)
+        # اگه اعشار داشت: 1.5 میلیون = 1500000 - اعشار رو هم ضرب کن
+        if base_frac:
+            from decimal import Decimal
+            total_dec = Decimal(base_str) * Decimal(mult)
+            total = int(total_dec) if total_dec == int(total_dec) else float(total_dec)
+            total_str = fmt_dec(total_dec)
+        else:
+            total = base * mult
+            total_str = str(total)
+        unit = "ریال" if "ریال" in low else ("تومان" if ("تومان" in low or "تومن" in low) else "")
+        if scale_word and base_int >= 1000:
+            words_only_num = fa_decimal_to_words(base_str)
+            words_total = fa_decimal_to_words(total_str)
+            return (f"⚠️ صبر کن استاد! اینجا یه دوگانگی هست!\n\n📝 تو نوشتی: {low.strip()}\n\nیعنی هم عدد رو کامل نوشتی ({base:,}) هم گفتی {scale_word}!\nاگه این دو تا رو ضرب کنیم میشه:\n= {total:,} = {words_total} {unit or 'ریال/تومان'}\n\nولی احتمالا منظورت یکی از این دو تاست، درسته؟\n\n1️⃣ اگه منظورت {base:,} {unit or 'ریال'} بوده:\n= {words_only_num} {unit or 'ریال'}\n\n2️⃣ اگه منظورت {base} {scale_word} {unit or 'ریال'} بوده:\n= {words_total} {unit or 'ریال'}\n\n👉 درستش رو بگو:\n• {base} {unit or 'ریال'} به حروف بنویس\n• {base} {scale_word} {unit or 'ریال'} به حروف بنویس")
+        if not unit:
+            words = fa_decimal_to_words(total_str)
+            return (f"📝 تبدیل عدد به حروف\n\n💰 {total_str}\n\n⚠️ واحد رو نگفتی! پس هر دو رو میگم:\n\n💵 اگه منظورت تومانه:\n= {words} تومان\n(= {total*10:,} ریال)\n\n💵 اگه منظورت ریاله:\n= {words} ریال\n(= {total//10 if total%10==0 else total/10:,} تومان)\n\n👉 دفعه بعد بگو:\n• 500000000 تومان به حروف بنویس\n• 500000000 ریال به حروف بنویس")
+        if unit == "ریال":
+            from decimal import Decimal
+            eq_dec = Decimal(str(total_str).replace(",","").replace("،","")) / Decimal(10)
+            eq_str = fmt_dec(eq_dec)
+            eq_words = fa_decimal_to_words(fmt_dec(eq_dec))
+            total_fmt = fmt_dec(Decimal(str(total_str).replace(",","").replace("،","")))
+            return (f"📝 تبدیل عدد به حروف\n\n💰 {total_fmt} ریال\n= {fa_decimal_to_words(total_str)} ریال\n\n💱 معادلش:\n= {eq_str} تومان\n= {eq_words} تومان")
+        else:
+            from decimal import Decimal
+            eq_dec = Decimal(str(total_str).replace(",","").replace("،","")) * Decimal(10)
+            eq_str = fmt_dec(eq_dec)
+            total_fmt = fmt_dec(Decimal(str(total_str).replace(",","").replace("،","")))
+            return (f"📝 تبدیل عدد به حروف\n\n💰 {total_fmt} تومان\n= {fa_decimal_to_words(total_str)} تومان\n\n💱 معادلش:\n= {eq_str} ریال\n= {fa_decimal_to_words(str(eq_dec))} ریال")
+    return None
+def convert_currency(text):
+    m = re.search(r'([\d,،۰-۹]+)\s*(تومان|تومن|تومان|ریال)', text)
+    if not m: return None
+    num_str = m.group(1).replace(",", "").replace("،", "").translate(FA_DIGITS)
+    try: num = int(num_str)
+    except: return None
+    src = m.group(2)
+    is_toman = src in ("تومان", "تومن")
+    if "به ریال" in text: to_rial = True
+    elif "به تومان" in text or "به تومن" in text: to_rial = False
+    else: to_rial = is_toman
+    if to_rial:
+        res = num * 10
+        return (f"💱 تبدیل تومان به ریال\n\n💰 {num:,} تومان\n= {res:,} ریال\n\n📝 به حروف: {fa_num_to_words(res)} ریال\n\n💡 فرمول: تومان × 10 = ریال")
+    else:
+        res_str = f"{num//10:,}" if num % 10 == 0 else f"{num/10:,.1f}"
+        return (f"💱 تبدیل ریال به تومان\n\n💰 {num:,} ریال\n= {res_str} تومان\n\n📝 به حروف: {fa_num_to_words(num//10)} تومان\n\n💡 فرمول: ریال ÷ 10 = تومان")
+# ---------- ارز زنده: دلار / یورو / ... به تومان - قیمت به‌روز ----------
+# منبع 1: بازار آزاد ایران (بدون کلید) - https://raw.githubusercontent.com/iran-market/iran-market.github.io/main/data/popular.json
+# منبع 2: نرخ‌های جهانی بانک مرکزی اروپا / ExchangeRate-API - https://open.er-api.com/v6/latest/USD
+# چرا دو منبع؟ چون نرخ رسمی بانک مرکزی (حدود 42 هزار تومان قدیم / حدود 200 هزار تومان جدید) با نرخ بازار آزاد (حدود 290 هزار تومان) فرق داره!
+# مردم پول رو با نرخ بازار آزاد می‌دن، نه نرخ رسمی! پس دلار به تومان رو از منبع بازار آزاد می‌گیریم، بقیه ارزها رو از نرخ جهانی × دلار آزاد.
+FX_CURRENCIES = {
+    "دلار": ("USD", "🇺🇸", "دلار آمریکا"), "دلار آمریکا": ("USD", "🇺🇸", "دلار آمریکا"), "usd": ("USD", "🇺🇸", "دلار آمریکا"), "$": ("USD", "🇺🇸", "دلار آمریکا"),
+    "یورو": ("EUR", "🇪🇺", "یورو"), "eur": ("EUR", "🇪🇺", "یورو"), "€": ("EUR", "🇪🇺", "یورو"),
+    "پوند": ("GBP", "🇬🇧", "پوند انگلیس"), "پوند انگلیس": ("GBP", "🇬🇧", "پوند انگلیس"), "gbp": ("GBP", "🇬🇧", "پوند انگلیس"), "£": ("GBP", "🇬🇧", "پوند انگلیس"),
+    "درهم": ("AED", "🇦🇪", "درهم امارات"), "درهم امارات": ("AED", "🇦🇪", "درهم امارات"), "aed": ("AED", "🇦🇪", "درهم امارات"),
+    "لیر": ("TRY", "🇹🇷", "لیر ترکیه"), "لیر ترکیه": ("TRY", "🇹🇷", "لیر ترکیه"), "try": ("TRY", "🇹🇷", "لیر ترکیه"),
+    "ین": ("JPY", "🇯🇵", "ین ژاپن"), "ین ژاپن": ("JPY", "🇯🇵", "ین ژاپن"), "jpy": ("JPY", "🇯🇵", "ین ژاپن"),
+    "یوان": ("CNY", "🇨🇳", "یوان چین"), "یوان چین": ("CNY", "🇨🇳", "یوان چین"), "cny": ("CNY", "🇨🇳", "یوان چین"),
+    "فرانک": ("CHF", "🇨🇭", "فرانک سوئیس"), "فرانک سوئیس": ("CHF", "🇨🇭", "فرانک سوئیس"), "chf": ("CHF", "🇨🇭", "فرانک سوئیس"),
+    "دلار کانادا": ("CAD", "🇨🇦", "دلار کانادا"), "cad": ("CAD", "🇨🇦", "دلار کانادا"),
+    "دلار استرالیا": ("AUD", "🇦🇺", "دلار استرالیا"), "aud": ("AUD", "🇦🇺", "دلار استرالیا"),
+    "کرون": ("SEK", "🇸🇪", "کرون سوئد"), "کرون سوئد": ("SEK", "🇸🇪", "کرون سوئد"), "sek": ("SEK", "🇸🇪", "کرون سوئد"),
+    "روبل": ("RUB", "🇷🇺", "روبل روسیه"), "rub": ("RUB", "🇷🇺", "روبل روسیه"),
+    "دینار": ("KWD", "🇰🇼", "دینار کویت"), "دینار کویت": ("KWD", "🇰🇼", "دینار کویت"), "kwd": ("KWD", "🇰🇼", "دینار کویت"),
+    "ریال قطر": ("QAR", "🇶🇦", "ریال قطر"), "qar": ("QAR", "🇶🇦", "ریال قطر"),
+    "ریال عربستان": ("SAR", "🇸🇦", "ریال عربستان"), "sar": ("SAR", "🇸🇦", "ریال عربستان"),
+    "وون": ("KRW", "🇰🇷", "وون کره"), "وون کره": ("KRW", "🇰🇷", "وون کره"), "krw": ("KRW", "🇰🇷", "وون کره"),
+    "روپیه": ("INR", "🇮🇳", "روپیه هند"), "روپیه هند": ("INR", "🇮🇳", "روپیه هند"), "inr": ("INR", "🇮🇳", "روپیه هند"),
+    "تتر": ("USDT", "🪙", "تتر (USDT)"), "usdt": ("USDT", "🪙", "تتر (USDT)"),
+    # ارزهای جدید - از تست شاهرخ: سامانی + ارزهای رایج جهان که Groq اشتباه گفته بود!
+    "سامانی": ("TJS", "🇹🇯", "سامانی تاجیکستان"), "سومونی": ("TJS", "🇹🇯", "سامانی تاجیکستان"), "tjs": ("TJS", "🇹🇯", "سامانی تاجیکستان"),
+    "دلار نیوزیلند": ("NZD", "🇳🇿", "دلار نیوزیلند"), "nzd": ("NZD", "🇳🇿", "دلار نیوزیلند"),
+    "دلار سنگاپور": ("SGD", "🇸🇬", "دلار سنگاپور"), "sgd": ("SGD", "🇸🇬", "دلار سنگاپور"),
+    "دلار هنگ کنگ": ("HKD", "🇭🇰", "دلار هنگ کنگ"), "hkd": ("HKD", "🇭🇰", "دلار هنگ کنگ"),
+    "پزوی مکزیک": ("MXN", "🇲🇽", "پزوی مکزیک"), "پزو": ("MXN", "🇲🇽", "پزوی مکزیک"), "mxn": ("MXN", "🇲🇽", "پزوی مکزیک"),
+    "رئال برزیل": ("BRL", "🇧🇷", "رئال برزیل"), "رئال": ("BRL", "🇧🇷", "رئال برزیل"), "brl": ("BRL", "🇧🇷", "رئال برزیل"),
+    "راند": ("ZAR", "🇿🇦", "راند آفریقای جنوبی"), "راند آفریقای جنوبی": ("ZAR", "🇿🇦", "راند آفریقای جنوبی"), "zar": ("ZAR", "🇿🇦", "راند آفریقای جنوبی"),
+    "بات": ("THB", "🇹🇭", "بات تایلند"), "بات تایلند": ("THB", "🇹🇭", "بات تایلند"), "thb": ("THB", "🇹🇭", "بات تایلند"),
+    "رینگیت": ("MYR", "🇲🇾", "رینگیت مالزی"), "رینگیت مالزی": ("MYR", "🇲🇾", "رینگیت مالزی"), "myr": ("MYR", "🇲🇾", "رینگیت مالزی"),
+    "روپیه اندونزی": ("IDR", "🇮🇩", "روپیه اندونزی"), "idr": ("IDR", "🇮🇩", "روپیه اندونزی"),
+    "پزوی فیلیپین": ("PHP", "🇵🇭", "پزوی فیلیپین"), "php": ("PHP", "🇵🇭", "پزوی فیلیپین"),
+    "هریونیا": ("UAH", "🇺🇦", "هریونیای اوکراین"), "uah": ("UAH", "🇺🇦", "هریونیای اوکراین"),
+    "لئو": ("RON", "🇷🇴", "لئوی رومانی"), "لئوی رومانی": ("RON", "🇷🇴", "لئوی رومانی"), "ron": ("RON", "🇷🇴", "لئوی رومانی"),
+    "زلوتی": ("PLN", "🇵🇱", "زلوتی لهستان"), "zł": ("PLN", "🇵🇱", "زلوتی لهستان"), "pln": ("PLN", "🇵🇱", "زلوتی لهستان"),
+    "فورینت": ("HUF", "🇭🇺", "فورینت مجارستان"), "huf": ("HUF", "🇭🇺", "فورینت مجارستان"),
+    "کرون چک": ("CZK", "🇨🇿", "کرون چک"), "czk": ("CZK", "🇨🇿", "کرون چک"),
+    "کرون نروژ": ("NOK", "🇳🇴", "کرون نروژ"), "nok": ("NOK", "🇳🇴", "کرون نروژ"),
+    "کرون دانمارک": ("DKK", "🇩🇰", "کرون دانمارک"), "dkk": ("DKK", "🇩🇰", "کرون دانمارک"),
+    "تنگه": ("KZT", "🇰🇿", "تنگه قزاقستان"), "تنگه قزاقستان": ("KZT", "🇰🇿", "تنگه قزاقستان"), "kzt": ("KZT", "🇰🇿", "تنگه قزاقستان"),
+    "دینار بحرین": ("BHD", "🇧🇭", "دینار بحرین"), "bhd": ("BHD", "🇧🇭", "دینار بحرین"),
+    "ریال عمان": ("OMR", "🇴🇲", "ریال عمان"), "omr": ("OMR", "🇴🇲", "ریال عمان"),
+    "دینار اردن": ("JOD", "🇯🇴", "دینار اردن"), "jod": ("JOD", "🇯🇴", "دینار اردن"),
+    "دونگ": ("VND", "🇻🇳", "دونگ ویتنام"), "دونگ ویتنام": ("VND", "🇻🇳", "دونگ ویتنام"), "vnd": ("VND", "🇻🇳", "دونگ ویتنام"),
+    "افغانی": ("AFN", "🇦🇫", "افغانی افغانستان"), "afn": ("AFN", "🇦🇫", "افغانی افغانستان"),
+    "سوم": ("UZS", "🇺🇿", "سوم ازبکستان"), "سوم ازبکستان": ("UZS", "🇺🇿", "سوم ازبکستان"), "uzs": ("UZS", "🇺🇿", "سوم ازبکستان"),
+    "منات": ("AZN", "🇦🇿", "منات آذربایجان"), "منات آذربایجان": ("AZN", "🇦🇿", "منات آذربایجان"), "azn": ("AZN", "🇦🇿", "منات آذربایجان"),
+    "درهم مراکش": ("MAD", "🇲🇦", "درهم مراکش"), "mad": ("MAD", "🇲🇦", "درهم مراکش"),
+    "دینار عراق": ("IQD", "🇮🇶", "دینار عراق"), "iqd": ("IQD", "🇮🇶", "دینار عراق"),
+}
+FX_CACHE = {"time": 0, "usd_toman": None, "rates": {}, "updated": "", "source": ""}
+def _find_price(obj, keywords):
+    # جستجوی بازگشتی توی JSON برای پیدا کردن قیمت دلار: کلیدهای حاوی usd/dollar/دلار
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            kl = str(k).lower()
+            if any(kw in kl for kw in keywords):
+                if isinstance(v, (int, float)) and v > 1000: return float(v)
+                if isinstance(v, dict):
+                    for kk in ("price", "value", "rate", "sell", "buy", "toman", "irr"):
+                        if kk in v and isinstance(v[kk], (int, float)) and v[kk] > 1000: return float(v[kk])
+                    r = _find_price(v, keywords)
+                    if r: return r
+        for v in obj.values():
+            r = _find_price(v, keywords)
+            if r: return r
+    elif isinstance(obj, list):
+        for it in obj:
+            r = _find_price(it, keywords)
+            if r: return r
+    return None
+def get_fx_rates(force=False):
+    import time as _time
+    now = _time.time()
+    if not force and FX_CACHE["usd_toman"] and now - FX_CACHE["time"] < 300:
+        return FX_CACHE
+    usd_toman = None; rates = {}; updated = ""; source = ""
+    # 1) بازار آزاد ایران: دلار به تومان
+    try:
+        r = requests.get("https://raw.githubusercontent.com/iran-market/iran-market.github.io/main/data/popular.json", timeout=15)
+        if r.status_code == 200:
+            data = r.json()
+            # ساختارهای مختلف رو امتحان کن: ممکنه قیمت به ریال باشه (2,900,000) یا تومان (290,000)
+            price = _find_price(data, ("usd", "dollar", "دلار", "dollar_usd"))
+            if price:
+                # اگه بیشتر از 1 میلیون بود، به ریاله -> تقسیم بر 10 = تومان
+                usd_toman = price / 10 if price > 1000000 else price
+                source = "بازار آزاد ایران (iran-market)"
+    except Exception as e:
+        print(f"FX iran-market error: {e}")
+    if not usd_toman:
+        # پشتیبان: nabz
+        try:
+            r = requests.get("https://raw.githubusercontent.com/itsyebekhe/nabz/main/market.json", timeout=15)
+            if r.status_code == 200:
+                price = _find_price(r.json(), ("usd", "dollar", "دلار"))
+                if price: usd_toman = price / 10 if price > 1000000 else price; source = "بازار آزاد ایران (nabz)"
+        except Exception as e: print(f"FX nabz error: {e}")
+    # 2) نرخ‌های جهانی: 1 دلار = چند یورو / پوند / ... (از ECB / ExchangeRate-API)
+    try:
+        r = requests.get("https://open.er-api.com/v6/latest/USD", timeout=15)
+        if r.status_code == 200:
+            j = r.json()
+            rates = j.get("rates", {}) or {}
+            updated = j.get("time_last_update_utc", "") or ""
+            if not source: source = "ExchangeRate-API (ECB)"
+            else: source += " + ExchangeRate-API (ECB)"
+    except Exception as e:
+        print(f"FX global error: {e}")
+        try:
+            r = requests.get("https://api.frankfurter.app/latest?from=USD", timeout=15)
+            if r.status_code == 200:
+                j = r.json(); rates = j.get("rates", {}) or {}; updated = j.get("date", ""); source += " + Frankfurter (ECB)"
+        except Exception as e2: print(f"FX frankfurter error: {e2}")
+    FX_CACHE.update({"time": now, "usd_toman": usd_toman, "rates": rates, "updated": updated, "source": source})
+    return FX_CACHE
+def _parse_fx_amount(text):
+    # "5000 هزار دلار" -> 5000000 | "2.5 میلیون تومان" -> 2500000 | "1000000 تومان" -> 1000000
+    m = re.search(r'([\d,،۰-۹]+(?:[./٫][\d۰-۹]+)?)\s*(هزار|میلیون|میلیارد)?', text)
+    if not m: return None
+    base = float(m.group(1).replace(",", "").replace("،", "").translate(FA_DIGITS))
+    mult = {"هزار": 1000, "میلیون": 1000000, "میلیارد": 1000000000}.get(m.group(2) or "", 1)
+    return base * mult
+def _find_fx_currency(text):
+    low = text.lower()
+    # اول عبارت‌های دو کلمه‌ای (دلار کانادا، ریال قطر...) بعد تک کلمه‌ای - تا "دلار" با "دلار کانادا" قاطی نشه!
+    for name in sorted(FX_CURRENCIES.keys(), key=len, reverse=True):
+        if name in text or name in low:
+            return FX_CURRENCIES[name]
+    return None
+def fx_convert_text(text):
+    low = text.lower()
+    has_price_word = any(k in text for k in ["قیمت", "نرخ", "چنده", "چقدره", "چقدر میشه", "چند میشه", "ارز"])
+    has_currency = _find_fx_currency(text) is not None
+    has_toman_rial = any(k in text for k in ["تومان", "تومن", "ریال"])
+    # اگه گفت "قیمت ..." یا "ارزهای رایج" بذار بره جلو تا جواب زنده بگیره، نه اینکه برگرده None و بره سراغ Groq!
+    is_price_query = text.strip().startswith(("قیمت", "نرخ")) or any(k in text for k in ["قیمت ارز", "نرخ ارز", "لیست ارز", "ارزهای رایج", "ارزهای جهان"])
+    if not (has_currency or (has_price_word and has_toman_rial) or is_price_query):
+        return None
+    # --- حالت 0: اگه گفت "قیمت فلان" ولی اون ارز رو نمی‌شناسیم، نذار بره سراغ Groq که دروغ بگه!
+    if text.strip().startswith(("قیمت", "نرخ")) and not has_currency and not has_toman_rial and not any(k in text for k in ["قیمت ارز", "نرخ ارز", "لیست ارز", "ارزهای رایج", "ارزهای جهان", "ارزهای مهم", "همه ارز"]):
+        return ("❌ این ارز رو نمی‌شناسم!\n\nارزهای پشتیبانی‌شده:\n🇺🇸 دلار، 🇪🇺 یورو، 🇬🇧 پوند، 🇦🇪 درهم، 🇹🇷 لیر، 🇹🇯 سامانی، 🇨🇦 دلار کانادا، 🇨🇭 فرانک، 🇨🇳 یوان، 🇦🇺 دلار استرالیا، 🇳🇿 دلار نیوزیلند، 🇸🇬 دلار سنگاپور، 🇧🇷 رئال، 🇿🇦 راند، 🇹🇭 بات، 🇰🇷 وون، 🇷🇺 روبل، 🇰🇼 دینار کویت، 🇶🇦 ریال قطر، 🇸🇦 ریال عربستان، 🇦🇫 افغانی، 🪙 تتر و ...\n\n👉 بگو: قیمت سامانی / قیمت یورو / قیمت ارزها")
+    # --- حالت 0.5: "تومان به یورو" بدون عدد - نرخ رو بگو، عدد نخواد! (قبلا می‌رفت سراغ Groq و 140 هزار رو دروغ می‌گفت!)
+    if not re.search(r'[\d۰-۹]', text) and has_currency and has_toman_rial and any(k in text for k in ["به", "چند", "چقدر"]):
+        fx0 = get_fx_rates()
+        if not fx0["usd_toman"]:
+            return "❌ نتونستم قیمت زنده رو بگیرم! چند دقیقه دیگه دوباره بگو."
+        code_c0, flag0, fa0 = _find_fx_currency(text)
+        usd_t0 = fx0["usd_toman"]; rates0 = fx0["rates"]
+        if code_c0 == "USD": rate0 = usd_t0
+        elif code_c0 == "USDT": rate0 = usd_t0
+        elif code_c0 in rates0 and rates0[code_c0]: rate0 = usd_t0 / rates0[code_c0]
+        else: return f"❌ نرخ {fa0} توی منبع جهانی نبود!"
+        return (f"{flag0} نرخ زنده {fa0} ({code_c0})\n\n💰 1 {fa0} = {rate0:,.0f} تومان\n= {rate0*10:,.0f} ریال\n\n👉 حالا مقدار رو بگو، مثلا:\n• 1000000 تومان چند {fa0} میشه\n• 100 {fa0} به تومان\n\nمنبع: {fx0['source']}\n⏰ {fx0['updated'] or 'همین چند دقیقه پیش'}")
+    # --- حالت 1: لیست قیمت ارزها ---
+    if any(k in text for k in ["قیمت ارز", "نرخ ارز", "لیست ارز", "همه ارز", "ارزها چنده", "ارزهای رایج", "ارزهای جهان", "ارزهای مهم"]) or text.strip() in ("قیمت دلار", "قیمت ارز", "نرخ دلار", "دلار چنده", "دلار امروز چنده", "قیمت دلار امروز"):
+        fx = get_fx_rates()
+        if not fx["usd_toman"]:
+            return "❌ نتونستم قیمت زنده رو بگیرم! اینترنت رندر قطع بود یا منبع در دسترس نبود. چند دقیقه دیگه دوباره بگو: قیمت دلار"
+        usd_t = fx["usd_toman"]; rates = fx["rates"]
+        lines = [f"💱 قیمت زنده ارزها (بازار آزاد)\n\nمنبع: {fx['source']}\n⏰ آخرین بروزرسانی: {fx['updated'] or 'همین چند دقیقه پیش'}\n"]
+        for name in ["دلار", "یورو", "پوند", "درهم", "لیر", "سامانی", "دلار کانادا", "فرانک", "یوان", "دلار استرالیا", "دلار نیوزیلند", "دلار سنگاپور", "رئال برزیل", "راند", "بات", "وون", "روبل", "افغانی"]:
+            code_c, flag, fa = FX_CURRENCIES[name]
+            if code_c == "USD": toman = usd_t
+            elif code_c in rates and rates[code_c]:
+                # rates = 1 دلار = X ارز -> 1 ارز = usd_toman / X تومان
+                toman = usd_t / rates[code_c]
+            else: continue
+            lines.append(f"{flag} 1 {fa} = {toman:,.0f} تومان (= {toman*10:,.0f} ریال)")
+        lines.append("\n💡 برای تبدیل بگو: 5000 دلار به تومان / 1000000 تومان چند دلار میشه")
+        return "\n".join(lines)
+    # --- حالت 2: قیمت یک ارز ---
+    if has_price_word and not re.search(r'[\d۰-۹]', text) and has_currency:
+        fx = get_fx_rates()
+        if not fx["usd_toman"]:
+            return "❌ نتونستم قیمت زنده رو بگیرم! چند دقیقه دیگه دوباره بگو: قیمت دلار"
+        code_c, flag, fa = _find_fx_currency(text)
+        usd_t = fx["usd_toman"]; rates = fx["rates"]
+        if code_c == "USD": toman = usd_t
+        elif code_c == "USDT": toman = usd_t  # تتر تقریبا = دلار
+        elif code_c in rates and rates[code_c]: toman = usd_t / rates[code_c]
+        else: return f"❌ نرخ {fa} توی منبع جهانی نبود! بگو: قیمت دلار"
+        return (f"{flag} قیمت زنده {fa} ({code_c})\n\n💰 1 {fa} = {toman:,.0f} تومان\n= {toman*10:,.0f} ریال\n\n📝 به حروف: {fa_num_to_words(int(toman))} تومان\n\nمنبع: {fx['source']}\n⏰ {fx['updated'] or 'همین چند دقیقه پیش'}\n⚠️ نرخ بازار آزاده، نه نرخ رسمی بانک مرکزی!")
+    # --- حالت 3: تبدیل مبلغ ---
+    if not re.search(r'[\d۰-۹]', text):
+        return None
+    # جهت: "تومان به دلار" یا "دلار به تومان" یا "تومان چند دلار"
+    src_is_toman = has_toman_rial and ("تومان" in text.split("به")[0] if "به" in text else ("تومان" in text and "دلار" in text and text.find("تومان") < text.find("دلار")))
+    # دقیق‌تر: اگه "تومان به دلار" یا "تومان چند دلار" -> تومان -> ارز | اگه "دلار به تومان" -> ارز -> تومان
+    if re.search(r'(تومان|تومن|ریال).*?(به|چند|چقدر).*?(دلار|یورو|پوند|درهم|لیر|یوان|فرانک|تتر)', text) or re.search(r'(تومان|تومن|ریال).*?(دلار|یورو|پوند)', text) and "به" not in text:
+        src_is_toman = True
+    if re.search(r'(دلار|یورو|پوند|درهم|لیر|یوان|فرانک|تتر).*?(به|چند|چقدر).*?(تومان|تومن|ریال)', text):
+        src_is_toman = False
+    amount = _parse_fx_amount(text)
+    if amount is None: return None
+    fx = get_fx_rates()
+    if not fx["usd_toman"]:
+        return "❌ نتونستم قیمت زنده رو بگیرم! چند دقیقه دیگه دوباره بگو."
+    usd_t = fx["usd_toman"]; rates = fx["rates"]
+    target = _find_fx_currency(text)
+    if not target:
+        target = ("USD", "🇺🇸", "دلار آمریکا")
+    code_c, flag, fa = target
+    # نرخ 1 واحد ارز به تومان
+    if code_c == "USD": rate_toman = usd_t
+    elif code_c == "USDT": rate_toman = usd_t
+    elif code_c in rates and rates[code_c]: rate_toman = usd_t / rates[code_c]
+    else: return f"❌ نرخ {fa} توی منبع جهانی نبود!"
+    if src_is_toman:
+        # تومان -> ارز: اول بفهم ریال بوده یا تومان
+        is_rial = "ریال" in text and "تومان" not in text.split("به")[0] if "به" in text else ("ریال" in text and "تومان" not in text)
+        toman_amount = amount / 10 if is_rial else amount
+        res = toman_amount / rate_toman
+        unit_src = "ریال" if is_rial else "تومان"
+        return (f"{flag} تبدیل {unit_src} به {fa} (نرخ زنده)\n\n💰 {amount:,.0f} {unit_src} (= {toman_amount:,.0f} تومان)\n= {res:,.2f} {fa} ({code_c})\n\n📝 به حروف: {fa_num_to_words(int(res))} {fa}\n\n💱 نرخ الان: 1 {fa} = {rate_toman:,.0f} تومان\nمنبع: {fx['source']}\n⏰ {fx['updated'] or 'همین چند دقیقه پیش'}")
+    else:
+        # ارز -> تومان
+        toman_res = amount * rate_toman
+        return (f"{flag} تبدیل {fa} به تومان (نرخ زنده)\n\n💰 {amount:,.0f} {fa} ({code_c})\n= {toman_res:,.0f} تومان\n= {toman_res*10:,.0f} ریال\n\n📝 به حروف: {fa_num_to_words(int(toman_res))} تومان\n\n💱 نرخ الان: 1 {fa} = {rate_toman:,.0f} تومان\nمنبع: {fx['source']}\n⏰ {fx['updated'] or 'همین چند دقیقه پیش'}")
+    return None
+THINK_PROMPT = """تو دستیار متفکر شاهرخ هستی. مثل یه فیلسوف، دانشمند و تحلیلگر عمیق فکر کن.
+قوانین:
+1. اول مسئله رو تجزیه کن: دقیقا سوال چیه؟
+2. از 3 زاویه نگاه کن: موافق، مخالف، بی‌طرف
+3. مغالطه‌ها و فرض‌های پنهان رو پیدا کن
+4. اگه ریاضی/علمیه، قدم به قدم با فرمول و مثال حل کن
+5. اگه فلسفی/اجتماعی/سیاسیه، هر دو طرف رو منصفانه بگو، بعد نظر خودت رو با دلیل بگو
+6. اگه مطمئن نیستی، بگو "مطمئن نیستم" - دروغ نساز!
+7. آخرش یه نتیجه‌گیری کوتاه بده
+فارسی، عمیق ولی واضح بنویس. الکی طولانی نکن."""
+DEBATE_PROMPT = """تو یه تحلیلگر بی‌طرف هستی. موضوع رو از 2 طرف کامل تحلیل کن:
+✅ طرف موافق: 3 دلیل قوی
+❌ طرف مخالف: 3 دلیل قوی
+⚖️ قضاوت تو: کدوم قوی‌تره و چرا؟
+فارسی و منصفانه بنویس."""
 SYSTEM_PROMPT = "تو دستیار سریع هستی، ربات تلگرامی شاهرخ، با مدل openai/gpt-oss-20b روی Groq. همیشه فارسی، کوتاه و دوستانه جواب بده. صاحب تو شاهرخ هست. هیچ وقت نگو ChatGPT هستی."
 
 ANALYZE_PROMPT = """تو یک تحلیلگر حرفهای و بیطرف هستی. متن یک سایت رو بهت دادم.
@@ -161,7 +663,7 @@ def fetch_url_text(url):
         text = soup.get_text(separator="\n")
         lines = [l.strip() for l in text.splitlines() if l.strip()]
         clean = "\n".join(lines)
-        result = f"عنوان صفحه: {title}\n\n" + clean[:10000]
+        result = f"عنوان صفحه: {title}\n\n" + clean[:3000]
         if download_links:
             result += "\n\n[لینک های دانلود پیدا شده]:\n" + "\n".join(download_links)
         return result
@@ -170,6 +672,7 @@ def fetch_url_text(url):
 
 def get_keyboard():
     kb = [
+        [InlineKeyboardButton("💱 تومان ↔ ریال", callback_data="convert"), InlineKeyboardButton("💵 قیمت ارز", callback_data="fx"), InlineKeyboardButton("🧠 عمیق فکر کن", callback_data="think"), InlineKeyboardButton("⚖️ از 2 طرف ببین", callback_data="debate")],
         [InlineKeyboardButton("➡ ادامه بده", callback_data="more"), InlineKeyboardButton("✂ کوتاهتر", callback_data="shorter")],
         [InlineKeyboardButton("💡 مثال بزن", callback_data="example"), InlineKeyboardButton("🌐 ترجمه", callback_data="translate")],
         [InlineKeyboardButton("🔍 تحلیل کن", callback_data="analyze"), InlineKeyboardButton("🧹 پاک کردن حافظه", callback_data="clear")]
@@ -200,6 +703,18 @@ async def process_text(text, update, context):
                 return
 
         if urls:
+            if not is_music:
+                await update.message.reply_text("لینک رو گرفتم! دارم با VirusTotal اسکن میکنم... 🔍🦠\nممکنه ۳۰ ثانیه طول بکشه...")
+                vt_res = vt_scan_url(urls[0])
+                if "t.me" not in urls[0] and "telegram" not in urls[0]:
+                    file_res = vt_scan_link_file(urls[0])
+                    if file_res and "کلید VirusTotal" not in file_res:
+                        vt_res = vt_res + f"\n\n---\n\n{file_res}"
+                await send_long(update.message, vt_res, reply_markup=get_keyboard())
+                text_no_url = re.sub(r'https?://\S+', '', text).strip()
+                is_question = any(k in text for k in ["?", "؟", "چطور", "چگونه", "چیه", "چیست", "نصب کنم", "نصبش کنم", "راهنمایی", "کمک", "تحلیل", "بررسی", "توضیح بده", "آموزش"])
+                if not is_analyze and not is_question and len(text_no_url) < 120:
+                    return
             await update.message.reply_text("صبر کن دارم لینک رو میخونم... ⏳🔍")
             page_text = fetch_url_text(urls[0])
             if is_analyze:
@@ -227,17 +742,51 @@ async def process_text(text, update, context):
             else:
                 extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nحالا با توجه به متن سایت بالا جواب بده."
 
+        if ("به عدد" in text or "به حروف" in text) and ("تومان" in text or "تومن" in text or "ریال" in text or re.search(r'[\d۰-۹]', text)):
+            conv2 = convert_words_or_number(text)
+            if conv2:
+                await send_long(update.message, conv2, reply_markup=get_keyboard())
+                return
+        # ارز زنده: اول چک کن! چون "تومان به دلار" هم تومان داره و نباید بره توی مبدل تومان<->ریال!
+        fx_res = fx_convert_text(text)
+        if fx_res:
+            await send_long(update.message, fx_res, reply_markup=get_keyboard())
+            return
+        if any(k in text for k in ["تومان", "تومن", "ریال"]) and re.search(r'[\d۰-۹]', text):
+            conv = convert_currency(text)
+            if conv:
+                await send_long(update.message, conv, reply_markup=get_keyboard())
+                return
+        is_think = any(k in text for k in ["عمیق فکر کن", "متفکر", "عمیق فکر", "فلسفه", "فلسفی", "منطق", "مغالطه", "تحلیل عمیق", "از دو طرف", "از 2 طرف", "دو طرفه"])
+        is_debate = any(k in text for k in ["از دو طرف", "از 2 طرف", "دو طرفه", "موافق و مخالف", "دعوا", "بحث کن"])
+        if is_think or is_debate:
+            sys_prompt = DEBATE_PROMPT if is_debate else THINK_PROMPT
+            msgs = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": text}]
+            resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=msgs)
+            ans = resp.choices[0].message.content
+            history = get_history(context)
+            history.append({"role": "user", "content": text})
+            history.append({"role": "assistant", "content": ans})
+            context.user_data["last_q"] = text; context.user_data["last_a"] = ans
+            await send_long(update.message, ans, reply_markup=get_keyboard())
+            return
         history = get_history(context)
         history.append({"role": "user", "content": text + extra})
         if len(history) > 20: history = history[-20:]
         context.user_data["history"] = history
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}] + history
+        use_history = history[-6:] if urls else history
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}] + use_history
         resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages)
         ans = resp.choices[0].message.content
         history.append({"role": "assistant", "content": ans})
         context.user_data["last_q"] = text; context.user_data["last_a"] = ans
         await send_long(update.message, ans, reply_markup=get_keyboard())
-    except Exception as e: await update.message.reply_text(f"خطا: {e}")
+    except Exception as e:
+        err = str(e)
+        if "413" in err or "too large" in err.lower() or "tokens" in err.lower():
+            await update.message.reply_text("⚠️ متن صفحه خیلی بزرگ بود و Groq قبول نکرد! ولی نگران نباش - اسکن VirusTotal که بالا انجام شد معتبره! ✅")
+        else:
+            await update.message.reply_text(f"خطا: {e}")
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
@@ -251,6 +800,11 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         file = await context.bot.get_file(voice.file_id)
         file_path = "voice.ogg"
         await file.download_to_drive(file_path)
+        try:
+            vt_v = vt_scan_file(file_path, "voice.ogg")
+            if vt_v and "کلید VirusTotal" not in vt_v:
+                await send_long(update.message, f"🦠 نتیجه اسکن فایل ویس:\n{vt_v}", reply_markup=get_keyboard())
+        except Exception as e: print(f"Voice VT error: {e}")
         with open(file_path, "rb") as f:
             transcription = client.audio.transcriptions.create(
                 file=(file_path, f.read()),
@@ -266,6 +820,57 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         await update.message.reply_text(f"خطا در ویس: {e}")
 
+async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID:
+        await update.message.reply_text(f"⛔ این ربات خصوصیه. آیدی تو: {update.effective_user.id}"); return
+    try:
+        doc = update.message.document
+        if not doc: return
+        fname = doc.file_name or "file"
+        await update.message.reply_text(f"📁 فایل {fname} رو گرفتم! دارم با VirusTotal اسکن میکنم... 🔍🦠")
+        file = await context.bot.get_file(doc.file_id)
+        path = f"scan_{fname}"
+        await file.download_to_drive(path)
+        res = vt_scan_file(path, fname)
+        try: os.remove(path)
+        except: pass
+        await send_long(update.message, res, reply_markup=get_keyboard())
+    except Exception as e: await update.message.reply_text(f"خطا در اسکن فایل: {e}")
+async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        await update.message.reply_text("عکس رو گرفتم! دارم با VirusTotal اسکن میکنم... 📷🦠")
+        photo = update.message.photo[-1]
+        file = await context.bot.get_file(photo.file_id)
+        path = "photo.jpg"
+        await file.download_to_drive(path)
+        res = vt_scan_file(path, "photo.jpg")
+        try: os.remove(path)
+        except: pass
+        await send_long(update.message, res, reply_markup=get_keyboard())
+    except Exception as e: await update.message.reply_text(f"خطا در اسکن عکس: {e}")
+async def media_file_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        kind, tg_file, fname = None, None, "file"
+        if update.message.video:
+            kind, tg_file, fname = "ویدیو", update.message.video, "video.mp4"
+        elif update.message.audio:
+            kind, tg_file, fname = "آهنگ / فایل صوتی", update.message.audio, update.message.audio.file_name or "audio.mp3"
+        elif update.message.video_note:
+            kind, tg_file, fname = "ویدیو مسیج", update.message.video_note, "video_note.mp4"
+        elif update.message.sticker:
+            kind, tg_file, fname = "استیکر", update.message.sticker, "sticker.webp"
+        if not tg_file: return
+        await update.message.reply_text(f"📁 {kind} رو گرفتم! دارم با VirusTotal اسکن میکنم... 🔍🦠")
+        file = await context.bot.get_file(tg_file.file_id)
+        path = f"scan_{fname}"
+        await file.download_to_drive(path)
+        res = vt_scan_file(path, fname)
+        try: os.remove(path)
+        except: pass
+        await send_long(update.message, res, reply_markup=get_keyboard())
+    except Exception as e: await update.message.reply_text(f"خطا در اسکن فایل: {e}")
 async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
     if q.from_user.id != ALLOWED_USER_ID: return
@@ -275,6 +880,20 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if q.data == "analyze":
         await q.edit_message_text("لینک رو بفرست و بنویس: تحلیل کن\nمثلا:\nتحلیل کن https://example.com", reply_markup=get_keyboard()); return
     last_q = context.user_data.get("last_q", ""); last_a = context.user_data.get("last_a", "")
+    if q.data == "fx":
+        fx_res = fx_convert_text("قیمت ارزها")
+        await q.edit_message_text(fx_res or "بگو: قیمت دلار", reply_markup=get_keyboard()); return
+    if q.data == "convert":
+        await q.edit_message_text("💱 مبدل تومان ↔ ریال\n\nفقط بنویس:\n• 50000 تومان\n• 50000 تومان به ریال\n• 250000 ریال به تومان\n\nمثال: 50000 تومان", reply_markup=get_keyboard()); return
+    if q.data in ("think", "debate"):
+        sys_prompt = DEBATE_PROMPT if q.data == "debate" else THINK_PROMPT
+        try:
+            resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=[{"role": "system", "content": sys_prompt}, {"role": "user", "content": last_q or last_a}])
+            new_a = resp.choices[0].message.content
+            history = get_history(context); history.append({"role": "assistant", "content": new_a}); context.user_data["last_a"] = new_a
+            await q.edit_message_text(new_a, reply_markup=get_keyboard())
+        except Exception as e: await q.edit_message_text(f"خطا: {e}")
+        return
     prompts = {"more": f"ادامه بده و کاملتر کن:\n{last_a}", "shorter": f"خیلی کوتاه خلاصه کن:\n{last_a}", "example": f"یه مثال بزن برای:\n{last_q}", "translate": f"به انگلیسی ترجمه کن:\n{last_a}"}
     try:
         history = get_history(context); history.append({"role": "user", "content": prompts[q.data]})
@@ -288,6 +907,9 @@ app = Application.builder().token(TOKEN).build()
 app.add_handler(CommandHandler("start", start))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 app.add_handler(MessageHandler(filters.VOICE, voice_handler))
+app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
+app.add_handler(MessageHandler(filters.Document.ALL, document_handler))
+app.add_handler(MessageHandler(filters.VIDEO | filters.AUDIO | filters.VIDEO_NOTE | filters.Sticker.ALL, media_file_handler))
 app.add_handler(CallbackQueryHandler(button_click))
 
 if __name__ == "__main__":
