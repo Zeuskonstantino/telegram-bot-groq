@@ -81,6 +81,19 @@ def extract_city_name(text):
     stop = {"وضعیت", "هوای", "هوا", "چطوریه", "چطوره", "چطور", "چیه", "چجوریه", "فردا", "پس", "امروز", "پیش‌بینی", "پیشبینی", "weather", "tomorrow", "today", "forecast", "می", "خواستم", "بدونم", "که", "لطفا", "لطفاً", "بگو", "بده", "رو", "در", "به", "از", "شهر", "شهری", "city", "یه", "ی", "هست", "است", "هستش", "میشه", "می‌شه", "باشه", "کن", "ببینم", "ببین"}
     words = [w for w in t.split() if w not in stop]
     return words[-1] if words else "تهران"
+def find_city(text):
+    # اول شهرهای معروف ایران رو چک کن
+    for c, (la, lo) in CITIES.items():
+        if c in text: return (c, la, lo)
+    # بعد اسم‌های خارجی معروف
+    for fa_name, en_name in FA_CITY_ALIASES.items():
+        if fa_name in text:
+            geo = geocode_city(en_name)
+            if geo: return (geo["display"], geo["lat"], geo["lon"])
+            return (fa_name, CITIES["تهران"][0], CITIES["تهران"][1])
+    # اگه هیچی پیدا نشد، آخرین کلمه رو شهر فرض نکن! اولین کلمه مشکوک رو بگیر
+    # (قبلا آخرین کلمه رو می‌گرفت، مثلا توی "آلماتی الان چنده؟ مه هست یا آفتابیه؟" می‌گفت شهر = "آفتابیه"!)
+    return None
 def geocode_city(city_name):
     candidates = [city_name]
     if city_name in FA_CITY_ALIASES: candidates.insert(0, FA_CITY_ALIASES[city_name])
@@ -102,10 +115,9 @@ def geocode_city(city_name):
 def get_weather(text):
     is_tomorrow = "فردا" in text or "tomorrow" in text
     is_day_after = "پس فردا" in text or "پس‌فردا" in text or "day after" in text.lower()
-    city = None; display = None; lat = lon = None
-    for c, (la, lo) in CITIES.items():
-        if c in text: city = c; display = c; lat, lon = la, lo; break
-    if city is None:
+    found = find_city(text)
+    if found: display, lat, lon = found; city = display
+    else:
         city_name = extract_city_name(text); geo = geocode_city(city_name)
         if geo: lat, lon, display = geo["lat"], geo["lon"], geo["display"]; city = city_name
         else: city = "تهران"; display = "تهران"; lat, lon = CITIES["تهران"]
@@ -125,16 +137,10 @@ def get_weather(text):
 
 def get_time(text):
     # پیدا کردن شهر مثل هوا
-    city = None; display = None; lat = lon = None
-    for c, (la, lo) in CITIES.items():
-        if c in text: city = c; display = c; lat, lon = la, lo; break
-    if city is None:
-        city_name = extract_city_name(text)
-        # "ساعت چنده" رو از متن پاک کن تا فقط شهر بمونه
-        city_name = city_name.replace("ساعت", "").replace("چنده", "").strip() or "تهران"
-        geo = geocode_city(city_name)
-        if geo: lat, lon, display = geo["lat"], geo["lon"], geo["display"]; city = city_name
-        else: city = "تهران"; display = "تهران"; lat, lon = CITIES["تهران"]
+    found = find_city(text)
+    if found: display, lat, lon = found; city = display
+    else:
+        city = "تهران"; display = "تهران"; lat, lon = CITIES["تهران"]
     try:
         r = requests.get("https://timeapi.io/api/Time/current/coordinate", params={"latitude": lat, "longitude": lon}, timeout=10)
         data = r.json()
@@ -282,8 +288,8 @@ async def process_text(text, update, context):
         extra = ""
         is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
         is_music = any(k in text for k in ["آهنگ", "موزیک", "ترانه", "music", "song", "دانلود", "آهنگ چیه"])
-        is_weather = any(k in text for k in ["هوا", "آب و هوا", "آب‌وهوا", "weather", "هوای", "بارون", "باران", "دمای", "وضعیت", "پیش‌بینی", "پیشبینی", "ابری", "بارونی", "سرده", "گرمه"])
-        is_time = any(k in text for k in ["ساعت", "چنده", "time", "what time"]) and ("ساعت" in text or "چنده" in text or "time" in text.lower())
+        is_weather = any(k in text for k in ["هوا", "آب و هوا", "آب‌وهوا", "weather", "هوای", "بارون", "باران", "دمای", "وضعیت", "پیش‌بینی", "پیشبینی", "ابری", "بارونی", "سرده", "گرمه", "مه هست", "آفتابیه", "آفتابی", "برفه", "برفیه", "سرده یا", "گرمه یا"])
+        is_time = ("ساعت" in text or "time" in text.lower() or "الان چنده" in text or "الان ساعت" in text)
         is_date = any(k in text for k in ["مناسبت", "چه روزیه", "چه روزی", "تاریخ امروز", "امروز چه", "جشن", "روز ملی", "تاریخ چنده", "امروز چنده", "چه خبره", "مناسبت امروز", "عید", "تاسوعا", "عاشورا", "نوروز", "یلدا", "کوروش"])
         tr = detect_translate(text)
         if tr and not urls:
@@ -294,19 +300,40 @@ async def process_text(text, update, context):
                 ans = resp.choices[0].message.content.strip()
                 history = get_history(context); history.append({"role": "user", "content": f"ترجمه به {target}: {to_translate}"}); history.append({"role": "assistant", "content": ans}); context.user_data["last_q"] = to_translate; context.user_data["last_a"] = ans
                 await send_long(update.message, ans, reply_markup=get_keyboard()); return
+        # اگه چند تا سوال با هم بود (مثلا "آلماتی الان چنده؟ مه هست یا آفتابیه؟") همه رو جواب بده، نه فقط اولی رو!
+        multi = [x for x in [is_date, is_time, is_weather] if x]
+        if len(multi) >= 2 and not urls:
+            _city = find_city(text)
+            _city_name = _city[0] if _city else "تهران"
+            await update.message.reply_text(f"چند تا سوال پرسیدی، دارم همه رو چک میکنم... ⏳")
+            parts = []
+            if is_date:
+                d = get_date_info(text)
+                if d: parts.append(d)
+            if is_time:
+                t = get_time(text)
+                if t: parts.append(t)
+            if is_weather:
+                w = get_weather(text)
+                if w: parts.append(w)
+            if parts:
+                await send_long(update.message, "\n\n---\n\n".join(parts), reply_markup=get_keyboard()); return
+            else: await update.message.reply_text("نتونستم جواب بدم، دونه دونه بفرست!"); return
         if is_date and not urls:
             await update.message.reply_text("دارم تاریخ و مناسبت‌های امروز رو چک میکنم... 📅")
             d = get_date_info(text)
             if d: await send_long(update.message, d, reply_markup=get_keyboard()); return
             else: await update.message.reply_text("نتونستم تاریخ رو بگیرم، یه بار دیگه بگو: امروز در ایران چه مناسبتیه؟"); return
         if is_time and not urls:
-            _city_preview = extract_city_name(text).replace("ساعت", "").replace("چنده", "").strip() or "تهران"
+            _found = find_city(text)
+            _city_preview = _found[0] if _found else "تهران"
             await update.message.reply_text(f"دارم ساعت {_city_preview} رو چک میکنم... 🕐")
             t = get_time(text)
             if t: await send_long(update.message, t, reply_markup=get_keyboard()); return
             else: await update.message.reply_text("نتونستم ساعت رو بگیرم، یه بار دیگه بگو: ساعت آلمان چنده؟"); return
         if is_weather and not urls:
-            _city_preview = extract_city_name(text) or "تهران"
+            _found = find_city(text)
+            _city_preview = _found[0] if _found else "تهران"
             await update.message.reply_text(f"دارم هوای {_city_preview} رو چک میکنم...")
             w = get_weather(text)
             if w: await send_long(update.message, w, reply_markup=get_keyboard()); return
