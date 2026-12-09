@@ -343,6 +343,184 @@ def convert_currency(text):
     else:
         res_str = f"{num//10:,}" if num % 10 == 0 else f"{num/10:,.1f}"
         return (f"💱 تبدیل ریال به تومان\n\n💰 {num:,} ریال\n= {res_str} تومان\n\n📝 به حروف: {fa_num_to_words(num//10)} تومان\n\n💡 فرمول: ریال ÷ 10 = تومان")
+# ---------- ارز زنده: دلار / یورو / ... به تومان - قیمت به‌روز ----------
+# منبع 1: بازار آزاد ایران (بدون کلید) - https://raw.githubusercontent.com/iran-market/iran-market.github.io/main/data/popular.json
+# منبع 2: نرخ‌های جهانی بانک مرکزی اروپا / ExchangeRate-API - https://open.er-api.com/v6/latest/USD
+# چرا دو منبع؟ چون نرخ رسمی بانک مرکزی (حدود 42 هزار تومان قدیم / حدود 200 هزار تومان جدید) با نرخ بازار آزاد (حدود 290 هزار تومان) فرق داره!
+# مردم پول رو با نرخ بازار آزاد می‌دن، نه نرخ رسمی! پس دلار به تومان رو از منبع بازار آزاد می‌گیریم، بقیه ارزها رو از نرخ جهانی × دلار آزاد.
+FX_CURRENCIES = {
+    "دلار": ("USD", "🇺🇸", "دلار آمریکا"), "دلار آمریکا": ("USD", "🇺🇸", "دلار آمریکا"), "usd": ("USD", "🇺🇸", "دلار آمریکا"), "$": ("USD", "🇺🇸", "دلار آمریکا"),
+    "یورو": ("EUR", "🇪🇺", "یورو"), "eur": ("EUR", "🇪🇺", "یورو"), "€": ("EUR", "🇪🇺", "یورو"),
+    "پوند": ("GBP", "🇬🇧", "پوند انگلیس"), "پوند انگلیس": ("GBP", "🇬🇧", "پوند انگلیس"), "gbp": ("GBP", "🇬🇧", "پوند انگلیس"), "£": ("GBP", "🇬🇧", "پوند انگلیس"),
+    "درهم": ("AED", "🇦🇪", "درهم امارات"), "درهم امارات": ("AED", "🇦🇪", "درهم امارات"), "aed": ("AED", "🇦🇪", "درهم امارات"),
+    "لیر": ("TRY", "🇹🇷", "لیر ترکیه"), "لیر ترکیه": ("TRY", "🇹🇷", "لیر ترکیه"), "try": ("TRY", "🇹🇷", "لیر ترکیه"),
+    "ین": ("JPY", "🇯🇵", "ین ژاپن"), "ین ژاپن": ("JPY", "🇯🇵", "ین ژاپن"), "jpy": ("JPY", "🇯🇵", "ین ژاپن"),
+    "یوان": ("CNY", "🇨🇳", "یوان چین"), "یوان چین": ("CNY", "🇨🇳", "یوان چین"), "cny": ("CNY", "🇨🇳", "یوان چین"),
+    "فرانک": ("CHF", "🇨🇭", "فرانک سوئیس"), "فرانک سوئیس": ("CHF", "🇨🇭", "فرانک سوئیس"), "chf": ("CHF", "🇨🇭", "فرانک سوئیس"),
+    "دلار کانادا": ("CAD", "🇨🇦", "دلار کانادا"), "cad": ("CAD", "🇨🇦", "دلار کانادا"),
+    "دلار استرالیا": ("AUD", "🇦🇺", "دلار استرالیا"), "aud": ("AUD", "🇦🇺", "دلار استرالیا"),
+    "کرون": ("SEK", "🇸🇪", "کرون سوئد"), "کرون سوئد": ("SEK", "🇸🇪", "کرون سوئد"), "sek": ("SEK", "🇸🇪", "کرون سوئد"),
+    "روبل": ("RUB", "🇷🇺", "روبل روسیه"), "rub": ("RUB", "🇷🇺", "روبل روسیه"),
+    "دینار": ("KWD", "🇰🇼", "دینار کویت"), "دینار کویت": ("KWD", "🇰🇼", "دینار کویت"), "kwd": ("KWD", "🇰🇼", "دینار کویت"),
+    "ریال قطر": ("QAR", "🇶🇦", "ریال قطر"), "qar": ("QAR", "🇶🇦", "ریال قطر"),
+    "ریال عربستان": ("SAR", "🇸🇦", "ریال عربستان"), "sar": ("SAR", "🇸🇦", "ریال عربستان"),
+    "وون": ("KRW", "🇰🇷", "وون کره"), "وون کره": ("KRW", "🇰🇷", "وون کره"), "krw": ("KRW", "🇰🇷", "وون کره"),
+    "روپیه": ("INR", "🇮🇳", "روپیه هند"), "روپیه هند": ("INR", "🇮🇳", "روپیه هند"), "inr": ("INR", "🇮🇳", "روپیه هند"),
+    "تتر": ("USDT", "🪙", "تتر (USDT)"), "usdt": ("USDT", "🪙", "تتر (USDT)"),
+}
+FX_CACHE = {"time": 0, "usd_toman": None, "rates": {}, "updated": "", "source": ""}
+def _find_price(obj, keywords):
+    # جستجوی بازگشتی توی JSON برای پیدا کردن قیمت دلار: کلیدهای حاوی usd/dollar/دلار
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            kl = str(k).lower()
+            if any(kw in kl for kw in keywords):
+                if isinstance(v, (int, float)) and v > 1000: return float(v)
+                if isinstance(v, dict):
+                    for kk in ("price", "value", "rate", "sell", "buy", "toman", "irr"):
+                        if kk in v and isinstance(v[kk], (int, float)) and v[kk] > 1000: return float(v[kk])
+                    r = _find_price(v, keywords)
+                    if r: return r
+        for v in obj.values():
+            r = _find_price(v, keywords)
+            if r: return r
+    elif isinstance(obj, list):
+        for it in obj:
+            r = _find_price(it, keywords)
+            if r: return r
+    return None
+def get_fx_rates(force=False):
+    import time as _time
+    now = _time.time()
+    if not force and FX_CACHE["usd_toman"] and now - FX_CACHE["time"] < 300:
+        return FX_CACHE
+    usd_toman = None; rates = {}; updated = ""; source = ""
+    # 1) بازار آزاد ایران: دلار به تومان
+    try:
+        r = requests.get("https://raw.githubusercontent.com/iran-market/iran-market.github.io/main/data/popular.json", timeout=15)
+        if r.status_code == 200:
+            data = r.json()
+            # ساختارهای مختلف رو امتحان کن: ممکنه قیمت به ریال باشه (2,900,000) یا تومان (290,000)
+            price = _find_price(data, ("usd", "dollar", "دلار", "dollar_usd"))
+            if price:
+                # اگه بیشتر از 1 میلیون بود، به ریاله -> تقسیم بر 10 = تومان
+                usd_toman = price / 10 if price > 1000000 else price
+                source = "بازار آزاد ایران (iran-market)"
+    except Exception as e:
+        print(f"FX iran-market error: {e}")
+    if not usd_toman:
+        # پشتیبان: nabz
+        try:
+            r = requests.get("https://raw.githubusercontent.com/itsyebekhe/nabz/main/market.json", timeout=15)
+            if r.status_code == 200:
+                price = _find_price(r.json(), ("usd", "dollar", "دلار"))
+                if price: usd_toman = price / 10 if price > 1000000 else price; source = "بازار آزاد ایران (nabz)"
+        except Exception as e: print(f"FX nabz error: {e}")
+    # 2) نرخ‌های جهانی: 1 دلار = چند یورو / پوند / ... (از ECB / ExchangeRate-API)
+    try:
+        r = requests.get("https://open.er-api.com/v6/latest/USD", timeout=15)
+        if r.status_code == 200:
+            j = r.json()
+            rates = j.get("rates", {}) or {}
+            updated = j.get("time_last_update_utc", "") or ""
+            if not source: source = "ExchangeRate-API (ECB)"
+            else: source += " + ExchangeRate-API (ECB)"
+    except Exception as e:
+        print(f"FX global error: {e}")
+        try:
+            r = requests.get("https://api.frankfurter.app/latest?from=USD", timeout=15)
+            if r.status_code == 200:
+                j = r.json(); rates = j.get("rates", {}) or {}; updated = j.get("date", ""); source += " + Frankfurter (ECB)"
+        except Exception as e2: print(f"FX frankfurter error: {e2}")
+    FX_CACHE.update({"time": now, "usd_toman": usd_toman, "rates": rates, "updated": updated, "source": source})
+    return FX_CACHE
+def _parse_fx_amount(text):
+    # "5000 هزار دلار" -> 5000000 | "2.5 میلیون تومان" -> 2500000 | "1000000 تومان" -> 1000000
+    m = re.search(r'([\d,،۰-۹]+(?:[./٫][\d۰-۹]+)?)\s*(هزار|میلیون|میلیارد)?', text)
+    if not m: return None
+    base = float(m.group(1).replace(",", "").replace("،", "").translate(FA_DIGITS))
+    mult = {"هزار": 1000, "میلیون": 1000000, "میلیارد": 1000000000}.get(m.group(2) or "", 1)
+    return base * mult
+def _find_fx_currency(text):
+    low = text.lower()
+    # اول عبارت‌های دو کلمه‌ای (دلار کانادا، ریال قطر...) بعد تک کلمه‌ای - تا "دلار" با "دلار کانادا" قاطی نشه!
+    for name in sorted(FX_CURRENCIES.keys(), key=len, reverse=True):
+        if name in text or name in low:
+            return FX_CURRENCIES[name]
+    return None
+def fx_convert_text(text):
+    low = text.lower()
+    has_price_word = any(k in text for k in ["قیمت", "نرخ", "چنده", "چقدره", "چقدر میشه", "چند میشه", "ارز"])
+    has_currency = _find_fx_currency(text) is not None
+    has_toman_rial = any(k in text for k in ["تومان", "تومن", "ریال"])
+    if not (has_currency or (has_price_word and has_toman_rial)):
+        return None
+    # --- حالت 1: لیست قیمت ارزها ---
+    if any(k in text for k in ["قیمت ارز", "نرخ ارز", "لیست ارز", "همه ارز", "ارزها چنده"]) or text.strip() in ("قیمت دلار", "قیمت ارز", "نرخ دلار", "دلار چنده", "دلار امروز چنده", "قیمت دلار امروز"):
+        fx = get_fx_rates()
+        if not fx["usd_toman"]:
+            return "❌ نتونستم قیمت زنده رو بگیرم! اینترنت رندر قطع بود یا منبع در دسترس نبود. چند دقیقه دیگه دوباره بگو: قیمت دلار"
+        usd_t = fx["usd_toman"]; rates = fx["rates"]
+        lines = [f"💱 قیمت زنده ارزها (بازار آزاد)\n\nمنبع: {fx['source']}\n⏰ آخرین بروزرسانی: {fx['updated'] or 'همین چند دقیقه پیش'}\n"]
+        for name in ["دلار", "یورو", "پوند", "درهم", "لیر", "دلار کانادا", "فرانک", "یوان", "دلار استرالیا"]:
+            code_c, flag, fa = FX_CURRENCIES[name]
+            if code_c == "USD": toman = usd_t
+            elif code_c in rates and rates[code_c]:
+                # rates = 1 دلار = X ارز -> 1 ارز = usd_toman / X تومان
+                toman = usd_t / rates[code_c]
+            else: continue
+            lines.append(f"{flag} 1 {fa} = {toman:,.0f} تومان (= {toman*10:,.0f} ریال)")
+        lines.append("\n💡 برای تبدیل بگو: 5000 دلار به تومان / 1000000 تومان چند دلار میشه")
+        return "\n".join(lines)
+    # --- حالت 2: قیمت یک ارز ---
+    if has_price_word and not re.search(r'[\d۰-۹]', text) and has_currency:
+        fx = get_fx_rates()
+        if not fx["usd_toman"]:
+            return "❌ نتونستم قیمت زنده رو بگیرم! چند دقیقه دیگه دوباره بگو: قیمت دلار"
+        code_c, flag, fa = _find_fx_currency(text)
+        usd_t = fx["usd_toman"]; rates = fx["rates"]
+        if code_c == "USD": toman = usd_t
+        elif code_c == "USDT": toman = usd_t  # تتر تقریبا = دلار
+        elif code_c in rates and rates[code_c]: toman = usd_t / rates[code_c]
+        else: return f"❌ نرخ {fa} توی منبع جهانی نبود! بگو: قیمت دلار"
+        return (f"{flag} قیمت زنده {fa} ({code_c})\n\n💰 1 {fa} = {toman:,.0f} تومان\n= {toman*10:,.0f} ریال\n\n📝 به حروف: {fa_num_to_words(int(toman))} تومان\n\nمنبع: {fx['source']}\n⏰ {fx['updated'] or 'همین چند دقیقه پیش'}\n⚠️ نرخ بازار آزاده، نه نرخ رسمی بانک مرکزی!")
+    # --- حالت 3: تبدیل مبلغ ---
+    if not re.search(r'[\d۰-۹]', text):
+        return None
+    # جهت: "تومان به دلار" یا "دلار به تومان" یا "تومان چند دلار"
+    src_is_toman = has_toman_rial and ("تومان" in text.split("به")[0] if "به" in text else ("تومان" in text and "دلار" in text and text.find("تومان") < text.find("دلار")))
+    # دقیق‌تر: اگه "تومان به دلار" یا "تومان چند دلار" -> تومان -> ارز | اگه "دلار به تومان" -> ارز -> تومان
+    if re.search(r'(تومان|تومن|ریال).*?(به|چند|چقدر).*?(دلار|یورو|پوند|درهم|لیر|یوان|فرانک|تتر)', text) or re.search(r'(تومان|تومن|ریال).*?(دلار|یورو|پوند)', text) and "به" not in text:
+        src_is_toman = True
+    if re.search(r'(دلار|یورو|پوند|درهم|لیر|یوان|فرانک|تتر).*?(به|چند|چقدر).*?(تومان|تومن|ریال)', text):
+        src_is_toman = False
+    amount = _parse_fx_amount(text)
+    if amount is None: return None
+    fx = get_fx_rates()
+    if not fx["usd_toman"]:
+        return "❌ نتونستم قیمت زنده رو بگیرم! چند دقیقه دیگه دوباره بگو."
+    usd_t = fx["usd_toman"]; rates = fx["rates"]
+    target = _find_fx_currency(text)
+    if not target:
+        target = ("USD", "🇺🇸", "دلار آمریکا")
+    code_c, flag, fa = target
+    # نرخ 1 واحد ارز به تومان
+    if code_c == "USD": rate_toman = usd_t
+    elif code_c == "USDT": rate_toman = usd_t
+    elif code_c in rates and rates[code_c]: rate_toman = usd_t / rates[code_c]
+    else: return f"❌ نرخ {fa} توی منبع جهانی نبود!"
+    if src_is_toman:
+        # تومان -> ارز: اول بفهم ریال بوده یا تومان
+        is_rial = "ریال" in text and "تومان" not in text.split("به")[0] if "به" in text else ("ریال" in text and "تومان" not in text)
+        toman_amount = amount / 10 if is_rial else amount
+        res = toman_amount / rate_toman
+        unit_src = "ریال" if is_rial else "تومان"
+        return (f"{flag} تبدیل {unit_src} به {fa} (نرخ زنده)\n\n💰 {amount:,.0f} {unit_src} (= {toman_amount:,.0f} تومان)\n= {res:,.2f} {fa} ({code_c})\n\n📝 به حروف: {fa_num_to_words(int(res))} {fa}\n\n💱 نرخ الان: 1 {fa} = {rate_toman:,.0f} تومان\nمنبع: {fx['source']}\n⏰ {fx['updated'] or 'همین چند دقیقه پیش'}")
+    else:
+        # ارز -> تومان
+        toman_res = amount * rate_toman
+        return (f"{flag} تبدیل {fa} به تومان (نرخ زنده)\n\n💰 {amount:,.0f} {fa} ({code_c})\n= {toman_res:,.0f} تومان\n= {toman_res*10:,.0f} ریال\n\n📝 به حروف: {fa_num_to_words(int(toman_res))} تومان\n\n💱 نرخ الان: 1 {fa} = {rate_toman:,.0f} تومان\nمنبع: {fx['source']}\n⏰ {fx['updated'] or 'همین چند دقیقه پیش'}")
+    return None
 THINK_PROMPT = """تو دستیار متفکر شاهرخ هستی. مثل یه فیلسوف، دانشمند و تحلیلگر عمیق فکر کن.
 قوانین:
 1. اول مسئله رو تجزیه کن: دقیقا سوال چیه؟
@@ -448,7 +626,7 @@ def fetch_url_text(url):
 
 def get_keyboard():
     kb = [
-        [InlineKeyboardButton("💱 تومان ↔ ریال", callback_data="convert"), InlineKeyboardButton("🧠 عمیق فکر کن", callback_data="think"), InlineKeyboardButton("⚖️ از 2 طرف ببین", callback_data="debate")],
+        [InlineKeyboardButton("💱 تومان ↔ ریال", callback_data="convert"), InlineKeyboardButton("💵 قیمت ارز", callback_data="fx"), InlineKeyboardButton("🧠 عمیق فکر کن", callback_data="think"), InlineKeyboardButton("⚖️ از 2 طرف ببین", callback_data="debate")],
         [InlineKeyboardButton("➡ ادامه بده", callback_data="more"), InlineKeyboardButton("✂ کوتاهتر", callback_data="shorter")],
         [InlineKeyboardButton("💡 مثال بزن", callback_data="example"), InlineKeyboardButton("🌐 ترجمه", callback_data="translate")],
         [InlineKeyboardButton("🔍 تحلیل کن", callback_data="analyze"), InlineKeyboardButton("🧹 پاک کردن حافظه", callback_data="clear")]
@@ -523,6 +701,11 @@ async def process_text(text, update, context):
             if conv2:
                 await send_long(update.message, conv2, reply_markup=get_keyboard())
                 return
+        # ارز زنده: اول چک کن! چون "تومان به دلار" هم تومان داره و نباید بره توی مبدل تومان<->ریال!
+        fx_res = fx_convert_text(text)
+        if fx_res:
+            await send_long(update.message, fx_res, reply_markup=get_keyboard())
+            return
         if any(k in text for k in ["تومان", "تومن", "ریال"]) and re.search(r'[\d۰-۹]', text):
             conv = convert_currency(text)
             if conv:
@@ -651,6 +834,9 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if q.data == "analyze":
         await q.edit_message_text("لینک رو بفرست و بنویس: تحلیل کن\nمثلا:\nتحلیل کن https://example.com", reply_markup=get_keyboard()); return
     last_q = context.user_data.get("last_q", ""); last_a = context.user_data.get("last_a", "")
+    if q.data == "fx":
+        fx_res = fx_convert_text("قیمت ارزها")
+        await q.edit_message_text(fx_res or "بگو: قیمت دلار", reply_markup=get_keyboard()); return
     if q.data == "convert":
         await q.edit_message_text("💱 مبدل تومان ↔ ریال\n\nفقط بنویس:\n• 50000 تومان\n• 50000 تومان به ریال\n• 250000 ریال به تومان\n\nمثال: 50000 تومان", reply_markup=get_keyboard()); return
     if q.data in ("think", "debate"):
