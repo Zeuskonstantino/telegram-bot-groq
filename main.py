@@ -582,6 +582,86 @@ DEBATE_PROMPT = """تو یه تحلیلگر بی‌طرف هستی. موضوع �
 ❌ طرف مخالف: 3 دلیل قوی
 ⚖️ قضاوت تو: کدوم قوی‌تره و چرا؟
 فارسی و منصفانه بنویس."""
+# --- QR Code Reader (مثل Google Lens) - برای جیمیل / تایید دو مرحله‌ای ---
+import hashlib as _hashlib_qr, hmac as _hmac_qr, struct as _struct_qr, base64 as _b64_qr, urllib.parse as _urlparse_qr
+def _totp_code(secret):
+    try:
+        key = _b64_qr.b32decode(secret.strip().replace(" ", "").upper())
+        counter = int(time.time() // 30)
+        msg = _struct_qr.pack(">Q", counter)
+        h = _hmac_qr.new(key, msg, _hashlib_qr.sha1).digest()
+        o = h[-1] & 0x0F
+        code_num = (_struct_qr.unpack(">I", h[o:o+4])[0] & 0x7FFFFFFF) % 1000000
+        remain = 30 - int(time.time() % 30)
+        return f"{code_num:06d}", remain
+    except Exception:
+        return None, 0
+def _parse_otpauth(data):
+    try:
+        u = _urlparse_qr.urlparse(data)
+        q = _urlparse_qr.parse_qs(u.query)
+        secret = (q.get("secret", [""])[0] or "").strip()
+        issuer = (q.get("issuer", [""])[0] or "").strip()
+        label = _urlparse_qr.unquote(u.path.lstrip("/"))
+        account = label.split(":", 1)[-1] if ":" in label else label
+        if not issuer and ":" in label: issuer = label.split(":", 1)[0]
+        return {"secret": secret, "issuer": issuer, "account": account}
+    except Exception:
+        return None
+def decode_qr_from_bytes(img_bytes):
+    try:
+        import cv2, numpy as np
+        arr = np.frombuffer(img_bytes, np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if img is None: return []
+        det = cv2.QRCodeDetector()
+        try:
+            ok, texts, _, _ = det.detectAndDecodeMulti(img)
+            if ok and texts:
+                return [t for t in texts if t]
+        except Exception: pass
+        data, _, _ = det.detectAndDecode(img)
+        if data: return [data]
+        try:
+            big = cv2.resize(img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            data2, _, _ = det.detectAndDecode(big)
+            if data2: return [data2]
+        except Exception: pass
+        return []
+    except Exception as e:
+        print(f"QR decode error: {e}")
+        return []
+def decode_qr_from_url(url):
+    try:
+        headers = {"User-Agent": "Mozilla/5.0"}
+        r = requests.get(url, headers=headers, timeout=20)
+        r.raise_for_status()
+        return decode_qr_from_bytes(r.content)
+    except Exception as e:
+        print(f"QR URL error: {e}")
+        return []
+def format_qr_result(data):
+    data = (data or "").strip()
+    if not data: return None
+    if data.startswith("otpauth://"):
+        info = _parse_otpauth(data)
+        if info and info["secret"]:
+            code_num, remain = _totp_code(info["secret"])
+            out = "✅ QR رو خوندم! این QR تایید دو مرحله‌ایه!\n\n"
+            if info["issuer"]: out += f"🏢 سرویس: {info['issuer']}\n"
+            if info["account"]: out += f"👤 اکانت: {info['account']}\n"
+            out += f"🔑 Secret: `{info['secret']}`\n\n"
+            if code_num:
+                out += f"🔢 کد الان (6 رقمی): **{code_num}**\n⏰ تا {remain} ثانیه دیگه معتبره!\n\n"
+                out += "👉 همین کد رو توی جیمیل بزن تا تایید بشه!\n"
+                out += "👉 اگه نشد، 30 ثانیه صبر کن و دوباره عکس رو بفرست تا کد جدید بدم!\n"
+            out += "\n⚠️ این Secret رو به هیچ‌کس نده! هرکی داشته باشه می‌تونه به حسابت وارد بشه!"
+            return out
+        return f"✅ QR رو خوندم!\n\n📄 متن داخلش:\n`{data}`"
+    if data.startswith("http"):
+        return f"✅ QR رو خوندم!\n\n🔗 لینک داخلش:\n{data}\n\n👉 روش کلیک کن تا باز بشه!"
+    return f"✅ QR رو خوندم!\n\n📄 متن داخلش:\n{data}"
+
 SYSTEM_PROMPT = "تو دستیار سریع هستی، ربات تلگرامی شاهرخ، با مدل openai/gpt-oss-20b روی Groq. همیشه فارسی، کوتاه و دوستانه جواب بده. صاحب تو شاهرخ هست. هیچ وقت نگو ChatGPT هستی."
 
 ANALYZE_PROMPT = """تو یک تحلیلگر حرفهای و بیطرف هستی. متن یک سایت رو بهت دادم.
@@ -675,7 +755,8 @@ def get_keyboard():
         [InlineKeyboardButton("💱 تومان ↔ ریال", callback_data="convert"), InlineKeyboardButton("💵 قیمت ارز", callback_data="fx"), InlineKeyboardButton("🧠 عمیق فکر کن", callback_data="think"), InlineKeyboardButton("⚖️ از 2 طرف ببین", callback_data="debate")],
         [InlineKeyboardButton("➡ ادامه بده", callback_data="more"), InlineKeyboardButton("✂ کوتاهتر", callback_data="shorter")],
         [InlineKeyboardButton("💡 مثال بزن", callback_data="example"), InlineKeyboardButton("🌐 ترجمه", callback_data="translate")],
-        [InlineKeyboardButton("🔍 تحلیل کن", callback_data="analyze"), InlineKeyboardButton("🧹 پاک کردن حافظه", callback_data="clear")]
+        [InlineKeyboardButton("🔍 تحلیل کن", callback_data="analyze"), InlineKeyboardButton("🧹 پاک کردن حافظه", callback_data="clear")],
+        [InlineKeyboardButton("📷 QR بخون", callback_data="qr_help")]
     ]
     return InlineKeyboardMarkup(kb)
 
@@ -686,7 +767,7 @@ def get_history(context):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
-    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nموزیک رو با موتور Spotify پیدا میکنم! 🎵\nکافیه بگی: آهنگ + اسم آهنگ")
+    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nموزیک رو با موتور Spotify پیدا میکنم! 🎵\nکافیه بگی: آهنگ + اسم آهنگ\n\n📷 جدید: QR هم می‌خونم!\nعکس QR جیمیل رو بفرست تا کد تایید دو مرحله‌ای رو بدم!")
 
 async def process_text(text, update, context):
     try:
@@ -702,6 +783,17 @@ async def process_text(text, update, context):
                 await send_long(update.message, music_result, reply_markup=get_keyboard())
                 return
 
+        # QR از روی لینک عکس: اگه گفت "QR" یا لینک عکس فرستاد
+        if urls and any(k in text for k in ["qr", "کیو آر", "کیوآر", "اسکن", "بارکد"]):
+            await update.message.reply_text("دارم QR رو می‌خونم... 📷🔍")
+            for u in urls:
+                results = decode_qr_from_url(u)
+                if results:
+                    for d in results:
+                        await send_long(update.message, format_qr_result(d), reply_markup=get_keyboard())
+                    return
+            await update.message.reply_text("❌ توی این لینک QR پیدا نکردم!\nعکس رو مستقیم بفرست (بدون فشرده‌سازی) یا مطمئن شو لینک عکس باشه (jpg/png).")
+            return
         if urls:
             if not is_music:
                 await update.message.reply_text("لینک رو گرفتم! دارم با VirusTotal اسکن میکنم... 🔍🦠\nممکنه ۳۰ ثانیه طول بکشه...")
@@ -877,6 +969,8 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if q.data == "clear":
         context.user_data["history"] = []
         await q.edit_message_text("🧹 حافظه پاک شد!"); return
+    if q.data == "qr_help":
+        await q.edit_message_text("📷 خوندن QR - مثل Google Lens!\n\n1️⃣ عکس QR رو بفرست (اسکرین‌شات از صفحه جیمیل)\n2️⃣ یا لینک عکس رو بفرست + بنویس: qr\n\nاگه QR مربوط به تایید دو مرحله‌ای باشه، کد 6 رقمی الان رو بهت میدم!\n\n👉 حالا عکس رو بفرست!", reply_markup=get_keyboard()); return
     if q.data == "analyze":
         await q.edit_message_text("لینک رو بفرست و بنویس: تحلیل کن\nمثلا:\nتحلیل کن https://example.com", reply_markup=get_keyboard()); return
     last_q = context.user_data.get("last_q", ""); last_a = context.user_data.get("last_a", "")
@@ -903,10 +997,47 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text(new_a, reply_markup=get_keyboard())
     except Exception as e: await q.edit_message_text(f"خطا: {e}")
 
+async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        await update.message.reply_text("دارم عکس رو می‌خونم... 📷🔍")
+        photo = update.message.photo[-1]
+        f = await context.bot.get_file(photo.file_id)
+        img_bytes = bytes(await f.download_as_bytearray())
+        results = decode_qr_from_bytes(img_bytes)
+        if not results:
+            await update.message.reply_text("❌ توی این عکس QR پیدا نکردم!\n\n💡 نکته‌ها:\n• عکس رو از نزدیک‌تر و بدون برش بفرست\n• نور صفحه رو زیاد کن\n• اگه عکس تاره، دوباره اسکرین‌شات بگیر و بفرست\n• یا عکس رو به صورت فایل (File) بفرست تا فشرده نشه!")
+            return
+        for d in results:
+            await send_long(update.message, format_qr_result(d), reply_markup=get_keyboard())
+    except Exception as e:
+        await update.message.reply_text(f"خطا در خوندن عکس: {e}")
+
+async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        doc = update.message.document
+        name = (doc.file_name or "").lower()
+        if not any(name.endswith(ext) for ext in [".jpg", ".jpeg", ".png", ".webp", ".bmp"]):
+            return
+        await update.message.reply_text("دارم فایل عکس رو می‌خونم... 📷🔍")
+        f = await context.bot.get_file(doc.file_id)
+        img_bytes = bytes(await f.download_as_bytearray())
+        results = decode_qr_from_bytes(img_bytes)
+        if not results:
+            await update.message.reply_text("❌ توی این فایل QR پیدا نکردم!")
+            return
+        for d in results:
+            await send_long(update.message, format_qr_result(d), reply_markup=get_keyboard())
+    except Exception as e:
+        await update.message.reply_text(f"خطا: {e}")
+
 app = Application.builder().token(TOKEN).build()
 app.add_handler(CommandHandler("start", start))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 app.add_handler(MessageHandler(filters.VOICE, voice_handler))
+app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
+app.add_handler(MessageHandler(filters.Document.IMAGE, document_handler))
 app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
 app.add_handler(MessageHandler(filters.Document.ALL, document_handler))
 app.add_handler(MessageHandler(filters.VIDEO | filters.AUDIO | filters.VIDEO_NOTE | filters.Sticker.ALL, media_file_handler))
