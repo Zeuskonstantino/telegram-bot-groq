@@ -193,6 +193,73 @@ def keep_alive():
     threading.Thread(target=lambda: HTTPServer(("0.0.0.0", port), H).serve_forever(), daemon=True).start()
 keep_alive()
 
+# ---------- مبدل ریال <-> تومان (مثل سایت kitset.ir) ----------
+# فرمول درست: 1 تومان = 10 ریال | 1 ریال = 0.1 تومان
+# نکته: خود سایت توی متنش فرمول رو برعکس نوشته! ولی ابزار سایت درسته. ما فرمول درست رو می‌ذاریم!
+def fa_num_to_words(n):
+    try:
+        n = int(n)
+    except: return ""
+    if n == 0: return "صفر"
+    if n < 0: return "منفی " + fa_num_to_words(-n)
+    ones = ["", "یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت", "نه"]
+    tens = ["", "ده", "بیست", "سی", "چهل", "پنجاه", "شصت", "هفتاد", "هشتاد", "نود"]
+    teens = ["ده", "یازده", "دوازده", "سیزده", "چهارده", "پانزده", "شانزده", "هفده", "هجده", "نوزده"]
+    hundreds = ["", "یکصد", "دویست", "سیصد", "چهارصد", "پانصد", "ششصد", "هفتصد", "هشتصد", "نهصد"]
+    scales = ["", "هزار", "میلیون", "میلیارد", "تریلیون"]
+    def three_digits(num):
+        h = num // 100; t = (num % 100) // 10; o = num % 10
+        parts = []
+        if h: parts.append(hundreds[h])
+        if t == 1: parts.append(teens[o])
+        else:
+            if t: parts.append(tens[t])
+            if o: parts.append(ones[o])
+        return " و ".join(parts)
+    groups = []
+    tmp = n
+    while tmp > 0:
+        groups.append(tmp % 1000); tmp //= 1000
+    out = []
+    for i, g in enumerate(groups):
+        if g == 0: continue
+        w = three_digits(g)
+        if i == 0: out.append(w)
+        elif g == 1 and i == 1: out.append("هزار")
+        else: out.append(w + " " + scales[i] if w else scales[i])
+    return " و ".join(reversed(out))
+
+def convert_currency(text):
+    # الگوها: "تبدیل 50000 تومان به ریال" / "50000 تومان" / "5000 ریال به تومان"
+    m = re.search(r'([\d,،۰-۹]+)\s*(تومان|تومن|تومان|ریال)', text)
+    if not m: return None
+    fa_digits = str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")
+    num_str = m.group(1).replace(",", "").replace("،", "").translate(fa_digits)
+    try: num = int(num_str)
+    except: return None
+    src = m.group(2)
+    is_toman = src in ("تومان", "تومن")
+    # جهت: اگه "به ریال" گفته، تومان->ریال؛ اگه "به تومان" گفته، ریال->تومان؛ اگه نگفته، حدس بزن
+    if "به ریال" in text: to_rial = True
+    elif "به تومان" in text or "به تومن" in text: to_rial = False
+    else: to_rial = is_toman  # "50000 تومان" یعنی به ریال تبدیل کن
+    if to_rial:
+        res = num * 10
+        return (f"💱 تبدیل تومان به ریال\n\n"
+                f"💰 {num:,} تومان\n"
+                f"= {res:,} ریال\n\n"
+                f"📝 به حروف: {fa_num_to_words(res)} ریال\n\n"
+                f"💡 فرمول: تومان × 10 = ریال")
+    else:
+        if num % 10 == 0: res_str = f"{num//10:,}"
+        else: res_str = f"{num/10:,.1f}"
+        res_int = num // 10
+        return (f"💱 تبدیل ریال به تومان\n\n"
+                f"💰 {num:,} ریال\n"
+                f"= {res_str} تومان\n\n"
+                f"📝 به حروف: {fa_num_to_words(res_int)} تومان\n\n"
+                f"💡 فرمول: ریال ÷ 10 = تومان")
+
 THINK_PROMPT = """تو دستیار متفکر شاهرخ هستی. مثل یه فیلسوف، دانشمند و تحلیلگر عمیق فکر کن.
 قوانین:
 1. اول مسئله رو تجزیه کن: دقیقا سوال چیه؟
@@ -300,7 +367,7 @@ def fetch_url_text(url):
 
 def get_keyboard():
     kb = [
-        [InlineKeyboardButton("🧠 عمیق فکر کن", callback_data="think"), InlineKeyboardButton("⚖️ از 2 طرف ببین", callback_data="debate")],
+        [InlineKeyboardButton("💱 تومان ↔ ریال", callback_data="convert"), InlineKeyboardButton("🧠 عمیق فکر کن", callback_data="think"), InlineKeyboardButton("⚖️ از 2 طرف ببین", callback_data="debate")],
         [InlineKeyboardButton("➡ ادامه بده", callback_data="more"), InlineKeyboardButton("✂ کوتاهتر", callback_data="shorter")],
         [InlineKeyboardButton("💡 مثال بزن", callback_data="example"), InlineKeyboardButton("🌐 ترجمه", callback_data="translate")],
         [InlineKeyboardButton("🔍 تحلیل کن", callback_data="analyze"), InlineKeyboardButton("🧹 پاک کردن حافظه", callback_data="clear")]
@@ -323,6 +390,12 @@ async def process_text(text, update, context):
         is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
         is_music = any(k in text for k in ["آهنگ", "موزیک", "ترانه", "music", "song", "دانلود", "آهنگ چیه"])
 
+        # مبدل ریال/تومان: سریع، بدون Groq، بدون فشار - قبل از همه!
+        if any(k in text for k in ["تومان", "تومن", "ریال"]) and re.search(r'[\d۰-۹]', text):
+            conv = convert_currency(text)
+            if conv:
+                await send_long(update.message, conv, reply_markup=get_keyboard())
+                return
         if is_music and not urls:
             await update.message.reply_text("دارم تو Spotify سرچ میکنم... 🎵⚡")
             music_result = search_music(text)
@@ -372,7 +445,6 @@ async def process_text(text, update, context):
             else:
                 extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nحالا با توجه به متن سایت بالا جواب بده."
 
-        # حالت متفکر: فقط وقتی خود شاهرخ بگه "عمیق فکر کن" یا "متفکر" - بقیه حالت‌ها دست نمی‌خورن!
         is_think = any(k in text for k in ["عمیق فکر کن", "متفکر", "عمیق فکر", "فلسفه", "فلسفی", "منطق", "مغالطه", "تحلیل عمیق", "از دو طرف", "از 2 طرف", "دو طرفه"])
         is_debate = any(k in text for k in ["از دو طرف", "از 2 طرف", "دو طرفه", "موافق و مخالف", "دعوا", "بحث کن"])
         if is_think or is_debate:
@@ -499,6 +571,8 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if q.data == "analyze":
         await q.edit_message_text("لینک رو بفرست و بنویس: تحلیل کن\nمثلا:\nتحلیل کن https://example.com", reply_markup=get_keyboard()); return
     last_q = context.user_data.get("last_q", ""); last_a = context.user_data.get("last_a", "")
+    if q.data == "convert":
+        await q.edit_message_text("💱 مبدل تومان ↔ ریال\n\nفقط بنویس:\n• 50000 تومان\n• 50000 تومان به ریال\n• 250000 ریال به تومان\n\nمثال: 50000 تومان", reply_markup=get_keyboard()); return
     if q.data in ("think", "debate"):
         sys_prompt = DEBATE_PROMPT if q.data == "debate" else THINK_PROMPT
         try:
