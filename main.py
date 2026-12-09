@@ -122,8 +122,9 @@ def get_weather(text):
         if geo: lat, lon, display = geo["lat"], geo["lon"], geo["display"]; city = city_name
         else: city = "تهران"; display = "تهران"; lat, lon = CITIES["تهران"]
     try:
-        r = requests.get("https://api.open-meteo.com/v1/forecast", params={"latitude": lat, "longitude": lon, "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code,wind_speed_10m_max", "timezone": "auto", "forecast_days": 3}, timeout=10)
-        data = r.json(); daily = data.get("daily", {})
+        data = fetch_json_retry("https://api.open-meteo.com/v1/forecast", params={"latitude": lat, "longitude": lon, "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code,wind_speed_10m_max", "timezone": "auto", "forecast_days": 3}, tries=3)
+        if not data: return None
+        daily = data.get("daily", {})
         if is_day_after: idx = 2; day_label = "پس‌فردا"
         elif is_tomorrow: idx = 1; day_label = "فردا"
         else: idx = 0; day_label = "امروز"
@@ -135,15 +136,30 @@ def get_weather(text):
         return f"هواي {day_label} {display} ({dates[idx]}):\n\n{desc}\nدما: {daily['temperature_2m_min'][idx]} تا {daily['temperature_2m_max'][idx]} درجه\nبارش: {daily['precipitation_sum'][idx]} ميلي‌متر\nباد: {wind_list[idx]} کيلومتر بر ساعت"
     except Exception as e: print(f"Weather error: {e}"); return None
 
+
+def fetch_json_retry(url, params=None, tries=3):
+    last_err = None
+    for attempt in range(tries):
+        try:
+            r = requests.get(url, params=params, timeout=10)
+            if r.status_code == 200:
+                return r.json()
+        except Exception as e:
+            last_err = e
+            print(f"fetch retry {attempt+1}/{tries} failed for {url}: {e}")
+            time.sleep(1)
+    print(f"fetch failed after {tries} tries: {url} err={last_err}")
+    return None
 def get_time(text):
+
     # پیدا کردن شهر مثل هوا
     found = find_city(text)
     if found: display, lat, lon = found; city = display
     else:
         city = "تهران"; display = "تهران"; lat, lon = CITIES["تهران"]
     try:
-        r = requests.get("https://timeapi.io/api/Time/current/coordinate", params={"latitude": lat, "longitude": lon}, timeout=10)
-        data = r.json()
+        data = fetch_json_retry("https://timeapi.io/api/Time/current/coordinate", params={"latitude": lat, "longitude": lon}, tries=3)
+        if not data: return None
         dt_str = data.get("dateTime", "")
         # dateTime مثل 2026-12-09T15:30:00
         if "T" in dt_str:
@@ -176,8 +192,8 @@ def get_date_info(text):
         geo = geocode_city(country_fa)
         if geo: lat, lon = geo["lat"], geo["lon"]
     try:
-        r = requests.get("https://timeapi.io/api/Time/current/coordinate", params={"latitude": lat, "longitude": lon}, timeout=10)
-        data = r.json()
+        data = fetch_json_retry("https://timeapi.io/api/Time/current/coordinate", params={"latitude": lat, "longitude": lon}, tries=3)
+        if not data: return None
         dt_str = data.get("dateTime", "")
         day_of_week = data.get("dayOfWeek", "")
         date_part = dt_str.split("T")[0] if "T" in dt_str else ""
@@ -310,12 +326,15 @@ async def process_text(text, update, context):
             if is_date:
                 d = get_date_info(text)
                 if d: parts.append(d)
+                else: parts.append("❌ نتونستم تاریخ رو بگیرم، یه بار دیگه بگو: امروز در ایران چه مناسبتیه؟")
             if is_time:
                 t = get_time(text)
                 if t: parts.append(t)
+                else: parts.append("❌ نتونستم ساعت رو بگیرم، یه بار دیگه بگو: آلماتی الان چنده؟")
             if is_weather:
                 w = get_weather(text)
                 if w: parts.append(w)
+                else: parts.append("❌ نتونستم هوا رو بگیرم، یه بار دیگه بگو: هوای آلماتی چطوره؟")
             if parts:
                 await send_long(update.message, "\n\n---\n\n".join(parts), reply_markup=get_keyboard()); return
             else: await update.message.reply_text("نتونستم جواب بدم، دونه دونه بفرست!"); return
