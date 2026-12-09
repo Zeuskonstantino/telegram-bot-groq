@@ -31,7 +31,7 @@ def keep_alive():
     threading.Thread(target=lambda: HTTPServer(("0.0.0.0", port), H).serve_forever(), daemon=True).start()
 keep_alive()
 
-SYSTEM_PROMPT = "تو دستیار سریع هستی، ربات تلگرامی شاهرخ، با مدل openai/gpt-oss-20b روی Groq. همیشه فارسی، کوتاه و دوستانه جواب بده. صاحب تو شاهرخ هست. هیچ وقت نگو ChatGPT هستی. قانون مهم: هرگز هوا و دما رو از خودت حدس نزن و عدد الکی نگو و کلمه جدید اختراع نکن."
+SYSTEM_PROMPT = "تو دستیار سریع هستی، ربات تلگرامی شاهرخ، با مدل openai/gpt-oss-20b روی Groq. همیشه فارسی، کوتاه و دوستانه جواب بده. صاحب تو شاهرخ هست. هیچ وقت نگو ChatGPT هستی. قانون مهم: هرگز هوا و دما رو از خودت حدس نزن و عدد الکی نگو و کلمه جدید اختراع نکن. اگه کاربر چند تا سوال رو با هم توی یه پیام فرستاد، فقط به اولی جواب بده و بگو: بقیه رو دونه دونه بفرست."
 
 ANALYZE_PROMPT = """تو یک تحلیلگر حرفهای و بیطرف هستی. متن یک سایت رو بهت دادم.
 اون رو عمیق تحلیل کن ولی خلاصه و مفید. حداکثر 2500 کاراکتر بنویس. اینجوری جواب بده:
@@ -267,7 +267,8 @@ async def process_text(text, update, context):
 
 
 async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ALLOWED_USER_ID: return
+    if update.effective_user.id != ALLOWED_USER_ID:
+        await update.message.reply_text(f"⛔ این ربات خصوصیه. آیدی تو: {update.effective_user.id}"); return
     try:
         await update.message.reply_text("دارم عکست رو میخونم... 📷")
         photo = update.message.photo[-1]
@@ -285,7 +286,8 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e: await update.message.reply_text(f"خطا در عکس: {e}")
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ALLOWED_USER_ID: return
+    if update.effective_user.id != ALLOWED_USER_ID:
+        await update.message.reply_text(f"⛔ این ربات خصوصیه. آیدی تو: {update.effective_user.id}"); return
     await process_text(update.message.text, update, context)
 
 async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -343,6 +345,4 @@ app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
 app.add_handler(CallbackQueryHandler(button_click))
 
 if __name__ == "__main__":
-    # نکته مهم: هیچ event loop دستی نساز! run_polling خودش loop می‌سازه.
-    # delete_webhook دستی هم نزن! drop_pending_updates=True خودش انجامش میده.
     app.run_polling(drop_pending_updates=True, allowed_updates=["message", "callback_query"], poll_interval=2.0, timeout=30)
