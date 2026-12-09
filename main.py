@@ -1,4 +1,4 @@
-import os, threading, asyncio, re, requests, base64, time, hashlib, hashlib
+import os, threading, asyncio, re, requests, base64, time, hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from bs4 import BeautifulSoup
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -36,7 +36,6 @@ def vt_scan_url(url):
         return "⏳ اسکن هنوز تموم نشده، ۱ دقیقه دیگه دوباره بگو: اسکن کن " + url
     except Exception as e: return f"خطا در اسکن لینک: {e}"
 def vt_check_by_hash(sha256, filename="file"):
-    """فایل بزرگ رو بدون آپلود، فقط با هش (اثر انگشت) چک می‌کنه. اگه قبلا کسی همین فایل رو اسکن کرده باشه، نتیجه رو میده."""
     if not VT_API_KEY: return None
     try:
         r = requests.get(f"https://www.virustotal.com/api/v3/files/{sha256}", headers=vt_headers(), timeout=20)
@@ -48,12 +47,9 @@ def vt_check_by_hash(sha256, filename="file"):
         return f"🔍 نتیجه اسکن از روی اثر انگشت فایل (بدون آپلود):\n📁 {filename}\n🔑 SHA256: {sha256[:16]}...\n\n" + vt_format_stats(stats) + "\n\n💡 این فایل قبلا توسط یکی دیگه توی VirusTotal اسکن شده بود، پس بدون آپلود نتیجه رو گرفتم!"
     except Exception as e:
         print(f"Hash check error: {e}"); return None
-
 def vt_scan_file(path, filename="file"):
     if not VT_API_KEY: return "❌ کلید VirusTotal تنظیم نشده! توی رندر بذار: VT_API_KEY"
     try:
-        # اول با هش فایل چک کن: اگه این فایل قبلا توی VirusTotal اسکن شده (مثل فایل‌های معروف گیت‌هاب)، نتیجه آماده رو فوری بگیر!
-        # اینجوری دیگه لازم نیست ۲ دقیقه صبر کنیم!
         try:
             h = hashlib.sha256()
             with open(path, "rb") as hf:
@@ -71,7 +67,6 @@ def vt_scan_file(path, filename="file"):
         size = os.path.getsize(path)
         size_mb = size / (1024 * 1024)
         if size > 32 * 1024 * 1024:
-            # فایل بزرگ: اول با هش چک کن، اگه قبلا اسکن شده بود، بدون آپلود نتیجه رو بده
             h = hashlib.sha256()
             with open(path, "rb") as ff:
                 while True:
@@ -81,18 +76,7 @@ def vt_scan_file(path, filename="file"):
             sha = h.hexdigest()
             by_hash = vt_check_by_hash(sha, filename)
             if by_hash: return by_hash
-            return (f"📁 فایلت {size_mb:.1f} مگابایته - خیلی بزرگه!\n\n"
-                    f"❌ خودم نمی‌تونم آپلودش کنم، چون:\n"
-                    f"• خود VirusTotal نسخه رایگان فقط تا ۳۲ مگ آپلود قبول می‌کنه\n"
-                    f"• خود تلگرام هم به ربات‌ها اجازه دانلود بیشتر از ۲۰ مگ رو نمیده\n\n"
-                    f"✅ ولی این کار رو کردم:\n"
-                    f"• اثر انگشت فایلت رو گرفتم و توی VirusTotal چک کردم\n"
-                    f"• متاسفانه هنوز هیچ‌کس این فایل رو توی VirusTotal اسکن نکرده\n\n"
-                    f"🔑 اثر انگشت فایل (SHA256):\n`{sha}`\n\n"
-                    f"👉 چیکار کنی؟\n"
-                    f"1. برو توی سایت virustotal.com و خودت فایل رو آپلود کن (اونجا تا ۶۵۰ مگ قبول می‌کنه)\n"
-                    f"2. یا لینک دانلود همین فایل رو بفرست توی ربات، تا لینکش رو اسکن کنم")
-
+            return (f"📁 فایلت {size_mb:.1f} مگابایته - خیلی بزرگه!\n\n❌ خودم نمی‌تونم آپلودش کنم، چون:\n• خود VirusTotal نسخه رایگان فقط تا ۳۲ مگ آپلود قبول می‌کنه\n• خود تلگرام هم به ربات‌ها اجازه دانلود بیشتر از ۲۰ مگ رو نمیده\n\n✅ ولی این کار رو کردم:\n• اثر انگشت فایلت رو گرفتم و توی VirusTotal چک کردم\n• متاسفانه هنوز هیچ‌کس این فایل رو توی VirusTotal اسکن نکرده\n\n🔑 اثر انگشت فایل (SHA256):\n`{sha}`\n\n👉 چیکار کنی؟\n1. برو توی سایت virustotal.com و خودت فایل رو آپلود کن (اونجا تا ۶۵۰ مگ قبول می‌کنه)\n2. یا لینک دانلود همین فایل رو بفرست توی ربات، تا لینکش رو اسکن کنم")
         with open(path, "rb") as f:
             r = requests.post("https://www.virustotal.com/api/v3/files", headers=vt_headers(), files={"file": (filename, f)}, timeout=60)
         if r.status_code not in (200, 201): return f"❌ خطا در ارسال فایل به VirusTotal: {r.status_code}"
@@ -112,33 +96,24 @@ def is_file_url(url):
     return low.endswith(FILE_EXTS)
 def vt_scan_link_file(url):
     try:
-        # اول فقط هدر رو بگیر، کل فایل رو توی حافظه نبر!
         head = requests.head(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15, allow_redirects=True)
         clen = head.headers.get("Content-Length")
         if clen:
             size_mb = int(clen) / (1024 * 1024)
             if size_mb > 32:
-                return (f"📥 لینک فایل رو چک کردم: حجمش {size_mb:.1f} مگابایته!\n"
-                        f"❌ برای آپلود به VirusTotal خیلی بزرگه (سقف رایگان ۳۲ مگه)\n"
-                        f"✅ ولی اسکن خود لینک که بالا انجام شد معتبره! اگه لینک تمیز باشه، یعنی سایتش تمیزه.\n"
-                        f"👉 برای اسکن خود فایل، برو توی virustotal.com و فایل رو خودت آپلود کن (اونجا تا ۶۵۰ مگ قبول می‌کنه)")
+                return (f"📥 لینک فایل رو چک کردم: حجمش {size_mb:.1f} مگابایته!\n❌ برای آپلود به VirusTotal خیلی بزرگه (سقف رایگان ۳۲ مگه)\n✅ ولی اسکن خود لینک که بالا انجام شد معتبره!\n👉 برای اسکن خود فایل، برو توی virustotal.com و فایل رو خودت آپلود کن (اونجا تا ۶۵۰ مگ قبول می‌کنه)")
         r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30, stream=True)
         if r.status_code != 200: return None
         ctype = r.headers.get("Content-Type", "").lower()
         if "text/html" in ctype and not is_file_url(url): return None
-        # استریم بخون، بیشتر از ۳۲ مگ رو نبر توی حافظه
         content = b""
         for chunk in r.iter_content(chunk_size=1024*1024):
             if not chunk: continue
             content += chunk
             if len(content) > 32 * 1024 * 1024: return "❌ فایل لینک بزرگ‌تر از ۳۲ مگابایته! اسکن لینک بالا معتبره."
-        r_content = content
-        # برای سازگاری با ادامه کد، یه آبجکت ساده می‌سازیم
-        class _R: pass
-        r = _R(); r.content = r_content
         fname = url.split("/")[-1].split("?")[0] or "downloaded_file"
         path = f"link_{fname}"
-        with open(path, "wb") as f: f.write(r.content)
+        with open(path, "wb") as f: f.write(content)
         res = vt_scan_file(path, fname)
         try: os.remove(path)
         except: pass
@@ -217,6 +192,23 @@ def keep_alive():
         def log_message(self, *a): pass
     threading.Thread(target=lambda: HTTPServer(("0.0.0.0", port), H).serve_forever(), daemon=True).start()
 keep_alive()
+
+THINK_PROMPT = """تو دستیار متفکر شاهرخ هستی. مثل یه فیلسوف، دانشمند و تحلیلگر عمیق فکر کن.
+قوانین:
+1. اول مسئله رو تجزیه کن: دقیقا سوال چیه؟
+2. از 3 زاویه نگاه کن: موافق، مخالف، بی‌طرف
+3. مغالطه‌ها و فرض‌های پنهان رو پیدا کن
+4. اگه ریاضی/علمیه، قدم به قدم با فرمول و مثال حل کن
+5. اگه فلسفی/اجتماعی/سیاسیه، هر دو طرف رو منصفانه بگو، بعد نظر خودت رو با دلیل بگو
+6. اگه مطمئن نیستی، بگو "مطمئن نیستم" - دروغ نساز!
+7. آخرش یه نتیجه‌گیری کوتاه بده
+فارسی، عمیق ولی واضح بنویس. الکی طولانی نکن."""
+
+DEBATE_PROMPT = """تو یه تحلیلگر بی‌طرف هستی. موضوع رو از 2 طرف کامل تحلیل کن:
+✅ طرف موافق: 3 دلیل قوی
+❌ طرف مخالف: 3 دلیل قوی
+⚖️ قضاوت تو: کدوم قوی‌تره و چرا؟
+فارسی و منصفانه بنویس."""
 
 SYSTEM_PROMPT = "تو دستیار سریع هستی، ربات تلگرامی شاهرخ، با مدل openai/gpt-oss-20b روی Groq. همیشه فارسی، کوتاه و دوستانه جواب بده. صاحب تو شاهرخ هست. هیچ وقت نگو ChatGPT هستی."
 
@@ -308,6 +300,7 @@ def fetch_url_text(url):
 
 def get_keyboard():
     kb = [
+        [InlineKeyboardButton("🧠 عمیق فکر کن", callback_data="think"), InlineKeyboardButton("⚖️ از 2 طرف ببین", callback_data="debate")],
         [InlineKeyboardButton("➡ ادامه بده", callback_data="more"), InlineKeyboardButton("✂ کوتاهتر", callback_data="shorter")],
         [InlineKeyboardButton("💡 مثال بزن", callback_data="example"), InlineKeyboardButton("🌐 ترجمه", callback_data="translate")],
         [InlineKeyboardButton("🔍 تحلیل کن", callback_data="analyze"), InlineKeyboardButton("🧹 پاک کردن حافظه", callback_data="clear")]
@@ -321,7 +314,7 @@ def get_history(context):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
-    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nموزیک رو با موتور Spotify پیدا میکنم! 🎵\nکافیه بگی: آهنگ + اسم آهنگ\nهر لینک یا فایلی رو هم با VirusTotal اسکن میکنم! هر لینکی، چه از داخل تلگرام (t.me) چه از هر سایت بیرونی - فقط لینک رو بفرست! هر فایلی رو هم بفرست / فوروارد کن، یا لینک فایل از هر سایتی رو بفرست - خود فایل رو دانلود و اسکن میکنم!")
+    await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nموزیک رو با موتور Spotify پیدا میکنم! 🎵\nکافیه بگی: آهنگ + اسم آهنگ")
 
 async def process_text(text, update, context):
     try:
@@ -348,8 +341,6 @@ async def process_text(text, update, context):
                 else:
                     vt_res = vt_res + "\n\n💡 اگه این پست تلگرام خودش یه فایله (مثلا یه برنامه یا PDF)، خود اون پیام فایل رو فوروارد کن توی ربات تا خود فایل رو هم اسکن کنم! فوروارد کردن فقط متن + لینک، فایل رو نمیاره!"
                 await send_long(update.message, vt_res, reply_markup=get_keyboard())
-                # اگه کاربر فقط یه لینک فوروارد کرده و سوالی نپرسیده (مثلا همین پست OpenRung که فقط گفته "ویندوز: لینک - فایل رو باز کن و اجرا کن")، همینجا تموم کن!
-                # نرو سراغ "دارم لینک رو میخونم" و توضیح نصب! چون اون متن، متن خود کاناله، نه سوال شاهرخ!
                 text_no_url = re.sub(r'https?://\S+', '', text).strip()
                 is_question = any(k in text for k in ["?", "؟", "چطور", "چگونه", "چیه", "چیست", "نصب کنم", "نصبش کنم", "راهنمایی", "کمک", "تحلیل", "بررسی", "توضیح بده", "آموزش"])
                 if not is_analyze and not is_question and len(text_no_url) < 120:
@@ -381,11 +372,24 @@ async def process_text(text, update, context):
             else:
                 extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nحالا با توجه به متن سایت بالا جواب بده."
 
+        # حالت متفکر: فقط وقتی خود شاهرخ بگه "عمیق فکر کن" یا "متفکر" - بقیه حالت‌ها دست نمی‌خورن!
+        is_think = any(k in text for k in ["عمیق فکر کن", "متفکر", "عمیق فکر", "فلسفه", "فلسفی", "منطق", "مغالطه", "تحلیل عمیق", "از دو طرف", "از 2 طرف", "دو طرفه"])
+        is_debate = any(k in text for k in ["از دو طرف", "از 2 طرف", "دو طرفه", "موافق و مخالف", "دعوا", "بحث کن"])
+        if is_think or is_debate:
+            sys_prompt = DEBATE_PROMPT if is_debate else THINK_PROMPT
+            msgs = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": text}]
+            resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=msgs)
+            ans = resp.choices[0].message.content
+            history = get_history(context)
+            history.append({"role": "user", "content": text})
+            history.append({"role": "assistant", "content": ans})
+            context.user_data["last_q"] = text; context.user_data["last_a"] = ans
+            await send_long(update.message, ans, reply_markup=get_keyboard())
+            return
         history = get_history(context)
         history.append({"role": "user", "content": text + extra})
         if len(history) > 20: history = history[-20:]
         context.user_data["history"] = history
-        # اگه لینک داره، فقط ۶ پیام آخر رو بفرست تا Groq ارور 413 (توکن زیاد) نده
         use_history = history[-6:] if urls else history
         messages = [{"role": "system", "content": SYSTEM_PROMPT}] + use_history
         resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages)
@@ -495,6 +499,15 @@ async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if q.data == "analyze":
         await q.edit_message_text("لینک رو بفرست و بنویس: تحلیل کن\nمثلا:\nتحلیل کن https://example.com", reply_markup=get_keyboard()); return
     last_q = context.user_data.get("last_q", ""); last_a = context.user_data.get("last_a", "")
+    if q.data in ("think", "debate"):
+        sys_prompt = DEBATE_PROMPT if q.data == "debate" else THINK_PROMPT
+        try:
+            resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=[{"role": "system", "content": sys_prompt}, {"role": "user", "content": last_q or last_a}])
+            new_a = resp.choices[0].message.content
+            history = get_history(context); history.append({"role": "assistant", "content": new_a}); context.user_data["last_a"] = new_a
+            await q.edit_message_text(new_a, reply_markup=get_keyboard())
+        except Exception as e: await q.edit_message_text(f"خطا: {e}")
+        return
     prompts = {"more": f"ادامه بده و کاملتر کن:\n{last_a}", "shorter": f"خیلی کوتاه خلاصه کن:\n{last_a}", "example": f"یه مثال بزن برای:\n{last_q}", "translate": f"به انگلیسی ترجمه کن:\n{last_a}"}
     try:
         history = get_history(context); history.append({"role": "user", "content": prompts[q.data]})
