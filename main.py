@@ -200,7 +200,7 @@ def fa_num_to_words(n):
     tens = ["", "ده", "بیست", "سی", "چهل", "پنجاه", "شصت", "هفتاد", "هشتاد", "نود"]
     teens = ["ده", "یازده", "دوازده", "سیزده", "چهارده", "پانزده", "شانزده", "هفده", "هجده", "نوزده"]
     hundreds = ["", "یکصد", "دویست", "سیصد", "چهارصد", "پانصد", "ششصد", "هفتصد", "هشتصد", "نهصد"]
-    scales = ["", "هزار", "میلیون", "میلیارد", "تریلیون"]
+    scales = ["", "هزار", "میلیون", "میلیارد", "تریلیون", "کوادریلیون", "کوینتیلیون", "سکستیلیون", "سپتیلیون", "اکتیلیون", "نونیلیون", "دسیلیون"]
     def three_digits(num):
         h = num // 100; t = (num % 100) // 10; o = num % 10
         parts = []
@@ -220,9 +220,37 @@ def fa_num_to_words(n):
         w = three_digits(g)
         if i == 0: out.append(w)
         elif g == 1 and i == 1: out.append("هزار")
-        else: out.append(w + " " + scales[i] if w else scales[i])
+        elif i < len(scales): out.append(w + " " + scales[i] if w else scales[i])
+        else: out.append(w + f" × 10^{i*3}")
     return " و ".join(reversed(out))
-FA_WORD_NUM = {"یک":1,"دو":2,"سه":3,"چهار":4,"پنج":5,"شش":6,"هفت":7,"هشت":8,"نه":9,"ده":10,"یازده":11,"دوازده":12,"سیزده":13,"چهارده":14,"پانزده":15,"شانزده":16,"هفده":17,"هجده":18,"نوزده":19,"بیست":20,"سی":30,"چهل":40,"پنجاه":50,"شصت":60,"هفتاد":70,"هشتاد":80,"نود":90,"صد":100,"یکصد":100,"دویست":200,"سیصد":300,"چهارصد":400,"پانصد":500,"ششصد":600,"هفتصد":700,"هشتصد":800,"نهصد":900,"هزار":1000,"میلیون":1000000,"میلیارد":1000000000,"تریلیون":1000000000000}
+def fmt_dec(d):
+    # Decimal -> "7,394,821,500.75" بدون نماد علمی E
+    from decimal import Decimal, getcontext
+    getcontext().prec = 60
+    s = format(Decimal(str(d).replace(",","").replace("،","")), "f")
+    if "." in s:
+        ip, fp = s.split(".", 1); fp = fp.rstrip("0")
+        return f"{int(ip):,}" + (f".{fp}" if fp else "")
+    return f"{int(s):,}"
+def fa_decimal_to_words(num_str):
+    # "123456789012.75" -> "یکصد و بیست و سه میلیارد ... ممیز هفتاد و پنج صدم"
+    from decimal import Decimal
+    num_str = format(Decimal(str(num_str).replace(",","").replace("،","").translate(FA_DIGITS)), "f") if str(num_str).replace(",","").replace("،","").translate(FA_DIGITS).strip() not in ("", ".") else "0"
+    if "." not in num_str and "/" not in num_str and "٫" not in num_str:
+        return fa_num_to_words(int(num_str)) if num_str else ""
+    for sep in (".", "/", "٫"):
+        if sep in num_str:
+            ip, fp = num_str.split(sep, 1); break
+    ip = ip or "0"; fp = (fp or "0").rstrip("0") or "0"
+    int_words = fa_num_to_words(int(ip)) if int(ip) != 0 else "صفر"
+    frac_val = int(fp)
+    frac_words = fa_num_to_words(frac_val)
+    unit_frac = {1: "دهم", 2: "صدم", 3: "هزارم", 4: "ده‌هزارم"}.get(len(fp), "دهم")
+    return f"{int_words} ممیز {frac_words} {unit_frac}"
+def fa_decimal_to_words_simple(num_str):
+    return fa_decimal_to_words(num_str)
+
+FA_WORD_NUM = {"یک":1,"دو":2,"سه":3,"چهار":4,"پنج":5,"شش":6,"هفت":7,"هشت":8,"نه":9,"ده":10,"یازده":11,"دوازده":12,"سیزده":13,"چهارده":14,"پانزده":15,"شانزده":16,"هفده":17,"هجده":18,"نوزده":19,"بیست":20,"سی":30,"چهل":40,"پنجاه":50,"شصت":60,"هفتاد":70,"هشتاد":80,"نود":90,"صد":100,"یکصد":100,"دویست":200,"سیصد":300,"چهارصد":400,"پانصد":500,"ششصد":600,"هفتصد":700,"هشتصد":800,"نهصد":900,"هزار":1000,"میلیون":1000000,"میلیارد":1000000000,"تریلیون":1000000000000,"کوادریلیون":1000000000000000,"کوینتیلیون":1000000000000000000,"سکستیلیون":1000000000000000000000,"سپتیلیون":1000000000000000000000000,"اکتیلیون":1000000000000000000000000000,"نونیلیون":1000000000000000000000000000000,"دسیلیون":1000000000000000000000000000000000}
 FA_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹","0123456789")
 def fa_words_to_num(text):
     toks = re.findall(r'[\u0600-\u06FF]+', text)
@@ -242,59 +270,61 @@ def convert_words_or_number(text):
         unit = "ریال" if "ریال" in low else ("تومان" if ("تومان" in low or "تومن" in low) else "")
         num = fa_words_to_num(low)
         if num is not None and unit:
-            # همیشه معادل رو هم بگو! خواسته شاهرخ: 500M ریال = 50M تومان
             if unit == "ریال":
                 eq_num = num // 10 if num % 10 == 0 else num / 10
                 eq_str = f"{eq_num:,}" if isinstance(eq_num, int) else f"{eq_num:,.1f}"
                 eq_words = fa_num_to_words(int(eq_num)) if num % 10 == 0 else f"{fa_num_to_words(int(eq_num))} و نیم"
-                return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n"
-                        f"= {num:,} ریال\n= {fa_num_to_words(num)} ریال\n\n"
-                        f"💱 معادلش:\n= {eq_str} تومان\n= {eq_words} تومان")
+                return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n= {num:,} ریال\n= {fa_num_to_words(num)} ریال\n\n💱 معادلش:\n= {eq_str} تومان\n= {eq_words} تومان")
             else:
                 eq_num = num * 10
-                return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n"
-                        f"= {num:,} تومان\n= {fa_num_to_words(num)} تومان\n\n"
-                        f"💱 معادلش:\n= {eq_num:,} ریال\n= {fa_num_to_words(eq_num)} ریال")
+                return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n= {num:,} تومان\n= {fa_num_to_words(num)} تومان\n\n💱 معادلش:\n= {eq_num:,} ریال\n= {fa_num_to_words(eq_num)} ریال")
         if num is not None:
             return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n\n⚠️ واحد رو نگفتی! پس هر دو رو میگم:\n\n💰 اگه منظورت تومانه:\n= {num:,} تومان (= {num*10:,} ریال)\n\n💰 اگه منظورت ریاله:\n= {num:,} ریال (= {num//10 if num%10==0 else num/10:,} تومان)\n\n👉 دفعه بعد بگو: ... تومان به عدد / ... ریال به عدد")
         return None
     if "به حروف" in low:
-        m = re.search(r'([\d,،۰-۹]+)\s*(میلیارد|تریلیون|میلیون|هزار)?', low)
+        m = re.search(r'([\d,،۰-۹]+(?:[./٫][\d۰-۹]+)?)\s*(دسیلیون|نونیلیون|اکتیلیون|سپتیلیون|سکستیلیون|کوینتیلیون|کوادریلیون|میلیارد|تریلیون|میلیون|هزار)?', low)
         if not m: return None
-        base = int(m.group(1).replace(",","").replace("،","").translate(FA_DIGITS))
-        scale_word = m.group(2) or ""
-        mult = {"هزار":1000,"میلیون":1000000,"میلیارد":1000000000,"تریلیون":1000000000000}.get(scale_word,1)
-        total = base * mult
-        unit = "ریال" if "ریال" in low else ("تومان" if ("تومان" in low or "تومن" in low) else "")
-        # ⚠️ اصلاح جدید: اگه هم عدد کامل نوشتی هم "میلیون" گفتی، یعنی دو بار ضرب شده!
-        # مثلا "500000000 میلیون" = 500000000 × 1000000 = 500 تریلیون! احتمالا منظورت فقط یکیشه!
-        if scale_word and base >= 1000:
-            words_only_num = fa_num_to_words(base)
-            words_total = fa_num_to_words(total)
-            return (f"⚠️ صبر کن استاد! اینجا یه دوگانگی هست!\n\n"
-                    f"📝 تو نوشتی: {low.strip()}\n\n"
-                    f"یعنی هم عدد رو کامل نوشتی ({base:,}) هم گفتی {scale_word}!\n"
-                    f"اگه این دو تا رو ضرب کنیم میشه:\n= {total:,} = {words_total} {unit or 'ریال/تومان'}\n\n"
-                    f"ولی احتمالا منظورت یکی از این دو تاست، درسته؟\n\n"
-                    f"1️⃣ اگه منظورت {base:,} {unit or 'ریال'} بوده:\n= {words_only_num} {unit or 'ریال'}\n\n"
-                    f"2️⃣ اگه منظورت {base} {scale_word} {unit or 'ریال'} بوده:\n= {words_total} {unit or 'ریال'}\n\n"
-                    f"👉 درستش رو بگو:\n• {base} {unit or 'ریال'} به حروف بنویس\n• {base} {scale_word} {unit or 'ریال'} به حروف بنویس")
-        if not unit:
-            words = fa_num_to_words(total)
-            return (f"📝 تبدیل عدد به حروف\n\n💰 {total:,}\n\n⚠️ واحد رو نگفتی! پس هر دو رو میگم:\n\n💵 اگه منظورت تومانه:\n= {words} تومان\n(= {total*10:,} ریال)\n\n💵 اگه منظورت ریاله:\n= {words} ریال\n(= {total//10 if total%10==0 else total/10:,} تومان)\n\n👉 دفعه بعد بگو:\n• 500000000 تومان به حروف بنویس\n• 500000000 ریال به حروف بنویس")
-        # همیشه معادل رو هم بگو! خواسته شاهرخ
-        if unit == "ریال":
-            eq_num = total // 10 if total % 10 == 0 else total / 10
-            eq_str = f"{eq_num:,}" if isinstance(eq_num, int) else f"{eq_num:,.1f}"
-            eq_words = fa_num_to_words(int(eq_num)) if total % 10 == 0 else fa_num_to_words(int(eq_num))
-            return (f"📝 تبدیل عدد به حروف\n\n"
-                    f"💰 {total:,} ریال\n= {fa_num_to_words(total)} ریال\n\n"
-                    f"💱 معادلش:\n= {eq_str} تومان\n= {eq_words} تومان")
+        base_str = m.group(1).replace(",","").replace("،","").translate(FA_DIGITS)
+        # جدا کردن صحیح و اعشار: 123.75 -> 123 + .75
+        if any(s in base_str for s in (".", "/", "٫")):
+            for _s in (".", "/", "٫"):
+                if _s in base_str: _ip, _fp = base_str.split(_s, 1); break
+            base_int = int(_ip or "0"); base_frac = _fp or "0"
         else:
-            eq_num = total * 10
-            return (f"📝 تبدیل عدد به حروف\n\n"
-                    f"💰 {total:,} تومان\n= {fa_num_to_words(total)} تومان\n\n"
-                    f"💱 معادلش:\n= {eq_num:,} ریال\n= {fa_num_to_words(eq_num)} ریال")
+            base_int = int(base_str); base_frac = ""
+        base = base_int
+        scale_word = m.group(2) or ""
+        mult = {"هزار":1000,"میلیون":1000000,"میلیارد":1000000000,"تریلیون":1000000000000,"کوادریلیون":1000000000000000,"کوینتیلیون":1000000000000000000,"سکستیلیون":1000000000000000000000,"سپتیلیون":1000000000000000000000000,"اکتیلیون":1000000000000000000000000000,"نونیلیون":1000000000000000000000000000000,"دسیلیون":1000000000000000000000000000000000}.get(scale_word,1)
+        # اگه اعشار داشت: 1.5 میلیون = 1500000 - اعشار رو هم ضرب کن
+        if base_frac:
+            from decimal import Decimal
+            total_dec = Decimal(base_str) * Decimal(mult)
+            total = int(total_dec) if total_dec == int(total_dec) else float(total_dec)
+            total_str = fmt_dec(total_dec)
+        else:
+            total = base * mult
+            total_str = str(total)
+        unit = "ریال" if "ریال" in low else ("تومان" if ("تومان" in low or "تومن" in low) else "")
+        if scale_word and base_int >= 1000:
+            words_only_num = fa_decimal_to_words(base_str)
+            words_total = fa_decimal_to_words(total_str)
+            return (f"⚠️ صبر کن استاد! اینجا یه دوگانگی هست!\n\n📝 تو نوشتی: {low.strip()}\n\nیعنی هم عدد رو کامل نوشتی ({base:,}) هم گفتی {scale_word}!\nاگه این دو تا رو ضرب کنیم میشه:\n= {total:,} = {words_total} {unit or 'ریال/تومان'}\n\nولی احتمالا منظورت یکی از این دو تاست، درسته؟\n\n1️⃣ اگه منظورت {base:,} {unit or 'ریال'} بوده:\n= {words_only_num} {unit or 'ریال'}\n\n2️⃣ اگه منظورت {base} {scale_word} {unit or 'ریال'} بوده:\n= {words_total} {unit or 'ریال'}\n\n👉 درستش رو بگو:\n• {base} {unit or 'ریال'} به حروف بنویس\n• {base} {scale_word} {unit or 'ریال'} به حروف بنویس")
+        if not unit:
+            words = fa_decimal_to_words(total_str)
+            return (f"📝 تبدیل عدد به حروف\n\n💰 {total_str}\n\n⚠️ واحد رو نگفتی! پس هر دو رو میگم:\n\n💵 اگه منظورت تومانه:\n= {words} تومان\n(= {total*10:,} ریال)\n\n💵 اگه منظورت ریاله:\n= {words} ریال\n(= {total//10 if total%10==0 else total/10:,} تومان)\n\n👉 دفعه بعد بگو:\n• 500000000 تومان به حروف بنویس\n• 500000000 ریال به حروف بنویس")
+        if unit == "ریال":
+            from decimal import Decimal
+            eq_dec = Decimal(str(total_str).replace(",","").replace("،","")) / Decimal(10)
+            eq_str = fmt_dec(eq_dec)
+            eq_words = fa_decimal_to_words(fmt_dec(eq_dec))
+            total_fmt = fmt_dec(Decimal(str(total_str).replace(",","").replace("،","")))
+            return (f"📝 تبدیل عدد به حروف\n\n💰 {total_fmt} ریال\n= {fa_decimal_to_words(total_str)} ریال\n\n💱 معادلش:\n= {eq_str} تومان\n= {eq_words} تومان")
+        else:
+            from decimal import Decimal
+            eq_dec = Decimal(str(total_str).replace(",","").replace("،","")) * Decimal(10)
+            eq_str = fmt_dec(eq_dec)
+            total_fmt = fmt_dec(Decimal(str(total_str).replace(",","").replace("،","")))
+            return (f"📝 تبدیل عدد به حروف\n\n💰 {total_fmt} تومان\n= {fa_decimal_to_words(total_str)} تومان\n\n💱 معادلش:\n= {eq_str} ریال\n= {fa_decimal_to_words(str(eq_dec))} ریال")
     return None
 def convert_currency(text):
     m = re.search(r'([\d,،۰-۹]+)\s*(تومان|تومن|تومان|ریال)', text)
