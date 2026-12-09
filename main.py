@@ -229,6 +229,59 @@ def fa_num_to_words(n):
         else: out.append(w + " " + scales[i] if w else scales[i])
     return " و ".join(reversed(out))
 
+
+# ---------- حروف <-> عدد (برعکس مبدل بالا) ----------
+FA_WORD_NUM = {"یک":1,"دو":2,"سه":3,"چهار":4,"پنج":5,"شش":6,"هفت":7,"هشت":8,"نه":9,"ده":10,"یازده":11,"دوازده":12,"سیزده":13,"چهارده":14,"پانزده":15,"شانزده":16,"هفده":17,"هجده":18,"نوزده":19,"بیست":20,"سی":30,"چهل":40,"پنجاه":50,"شصت":60,"هفتاد":70,"هشتاد":80,"نود":90,"صد":100,"یکصد":100,"دویست":200,"سیصد":300,"چهارصد":400,"پانصد":500,"ششصد":600,"هفتصد":700,"هشتصد":800,"نهصد":900,"هزار":1000,"میلیون":1000000,"میلیارد":1000000000,"تریلیون":1000000000000,"میلیارد":1000000000}
+FA_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹","0123456789")
+def fa_words_to_num(text):
+    toks = re.findall(r'[\u0600-\u06FF]+', text)
+    vals = [FA_WORD_NUM.get(t) for t in toks if t != "و"]
+    vals = [v for v in vals if v is not None]
+    if not vals: return None
+    result = 0; current = 0
+    for v in vals:
+        if v >= 1000:
+            if current == 0: current = 1
+            current *= v; result += current; current = 0
+        else: current += v
+    return result + current
+def convert_words_or_number(text):
+    low = text
+    # حالت 1: "پانصد هزار ریال را به عدد بنویس" -> عدد
+    if "به عدد" in low:
+        unit = "ریال" if "ریال" in low else ("تومان" if ("تومان" in low or "تومن" in low) else "")
+        num = fa_words_to_num(low)
+        if num is not None and unit:
+            return f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n= {num:,} {unit}\n\n💡 بدون Groq، با فرمول دقیق حساب شد!"
+        if num is not None:
+            # واحد نگفتی! مثل سایت، هر دو رو میگم تا اشتباه نشه!
+            return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n\n"
+                    f"⚠️ واحد رو نگفتی! پس هر دو رو میگم:\n\n"
+                    f"💰 اگه منظورت تومانه:\n= {num:,} تومان (= {num*10:,} ریال)\n\n"
+                    f"💰 اگه منظورت ریاله:\n= {num:,} ریال (= {num//10 if num%10==0 else num/10:,} تومان)\n\n"
+                    f"👉 دفعه بعد بگو: ... تومان به عدد / ... ریال به عدد")
+        return None
+    # حالت 2: "500 میلیون تومان به حروف بنویس" / "500000 به حروف"
+    if "به حروف" in low:
+        m = re.search(r'([\d,،۰-۹]+)\s*(میلیارد|تریلیون|میلیون|هزار)?', low)
+        if not m: return None
+        base = int(m.group(1).replace(",","").replace("،","").translate(FA_DIGITS))
+        scale_word = m.group(2) or ""
+        mult = {"هزار":1000,"میلیون":1000000,"میلیارد":1000000000,"تریلیون":1000000000000}.get(scale_word,1)
+        total = base * mult
+        unit = "ریال" if "ریال" in low else ("تومان" if ("تومان" in low or "تومن" in low) else "")
+        if not unit:
+            # واحد نگفتی! مثل سایت اصلی که گزینه انتخاب داره، هر دو رو میگم!
+            words = fa_num_to_words(total)
+            return (f"📝 تبدیل عدد به حروف\n\n"
+                    f"💰 {total:,}\n\n"
+                    f"⚠️ واحد رو نگفتی! پس هر دو رو میگم:\n\n"
+                    f"💵 اگه منظورت تومانه:\n= {words} تومان\n(= {total*10:,} ریال)\n\n"
+                    f"💵 اگه منظورت ریاله:\n= {words} ریال\n(= {total//10 if total%10==0 else total/10:,} تومان)\n\n"
+                    f"👉 دفعه بعد بگو:\n• 500000000 تومان به حروف بنویس\n• 500000000 ریال به حروف بنویس")
+        return f"📝 تبدیل عدد به حروف\n\n💰 {total:,} {unit}\n= {fa_num_to_words(total)} {unit}\n\n💡 بدون Groq، با فرمول دقیق حساب شد!"
+    return None
+
 def convert_currency(text):
     # الگوها: "تبدیل 50000 تومان به ریال" / "50000 تومان" / "5000 ریال به تومان"
     m = re.search(r'([\d,،۰-۹]+)\s*(تومان|تومن|تومان|ریال)', text)
@@ -390,6 +443,12 @@ async def process_text(text, update, context):
         is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
         is_music = any(k in text for k in ["آهنگ", "موزیک", "ترانه", "music", "song", "دانلود", "آهنگ چیه"])
 
+        # حروف <-> عدد: اول این رو چک کن (دقیق، بدون Groq)
+        if ("به عدد" in text or "به حروف" in text) and ("تومان" in text or "تومن" in text or "ریال" in text or re.search(r'[\d۰-۹]', text)):
+            conv2 = convert_words_or_number(text)
+            if conv2:
+                await send_long(update.message, conv2, reply_markup=get_keyboard())
+                return
         # مبدل ریال/تومان: سریع، بدون Groq، بدون فشار - قبل از همه!
         if any(k in text for k in ["تومان", "تومن", "ریال"]) and re.search(r'[\d۰-۹]', text):
             conv = convert_currency(text)
