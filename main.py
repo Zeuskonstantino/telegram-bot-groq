@@ -9,8 +9,6 @@ TOKEN = os.getenv("TELEGRAM_TOKEN")
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 ALLOWED_USER_ID = 116430854
 VT_API_KEY = os.getenv("VT_API_KEY", "")
-
-# ---------- VirusTotal ----------
 def vt_headers():
     return {"x-apikey": VT_API_KEY}
 def vt_format_stats(stats):
@@ -44,7 +42,7 @@ def vt_check_by_hash(sha256, filename="file"):
         attrs = r.json().get("data", {}).get("attributes", {})
         stats = attrs.get("last_analysis_stats", {})
         if not stats: return None
-        return f"🔍 نتیجه اسکن از روی اثر انگشت فایل (بدون آپلود):\n📁 {filename}\n🔑 SHA256: {sha256[:16]}...\n\n" + vt_format_stats(stats) + "\n\n💡 این فایل قبلا توسط یکی دیگه توی VirusTotal اسکن شده بود، پس بدون آپلود نتیجه رو گرفتم!"
+        return f"🔍 نتیجه اسکن از روی اثر انگشت فایل (بدون آپلود):\n📁 {filename}\n🔑 SHA256: {sha256[:16]}...\n\n" + vt_format_stats(stats)
     except Exception as e:
         print(f"Hash check error: {e}"); return None
 def vt_scan_file(path, filename="file"):
@@ -65,7 +63,6 @@ def vt_scan_file(path, filename="file"):
         except Exception as e:
             print(f"VT hash lookup error: {e}")
         size = os.path.getsize(path)
-        size_mb = size / (1024 * 1024)
         if size > 32 * 1024 * 1024:
             h = hashlib.sha256()
             with open(path, "rb") as ff:
@@ -76,7 +73,7 @@ def vt_scan_file(path, filename="file"):
             sha = h.hexdigest()
             by_hash = vt_check_by_hash(sha, filename)
             if by_hash: return by_hash
-            return (f"📁 فایلت {size_mb:.1f} مگابایته - خیلی بزرگه!\n\n❌ خودم نمی‌تونم آپلودش کنم، چون:\n• خود VirusTotal نسخه رایگان فقط تا ۳۲ مگ آپلود قبول می‌کنه\n• خود تلگرام هم به ربات‌ها اجازه دانلود بیشتر از ۲۰ مگ رو نمیده\n\n✅ ولی این کار رو کردم:\n• اثر انگشت فایلت رو گرفتم و توی VirusTotal چک کردم\n• متاسفانه هنوز هیچ‌کس این فایل رو توی VirusTotal اسکن نکرده\n\n🔑 اثر انگشت فایل (SHA256):\n`{sha}`\n\n👉 چیکار کنی؟\n1. برو توی سایت virustotal.com و خودت فایل رو آپلود کن (اونجا تا ۶۵۰ مگ قبول می‌کنه)\n2. یا لینک دانلود همین فایل رو بفرست توی ربات، تا لینکش رو اسکن کنم")
+            return f"📁 فایلت خیلی بزرگه! اثر انگشت: `{sha}` - برو توی virustotal.com خودت آپلود کن"
         with open(path, "rb") as f:
             r = requests.post("https://www.virustotal.com/api/v3/files", headers=vt_headers(), files={"file": (filename, f)}, timeout=60)
         if r.status_code not in (200, 201): return f"❌ خطا در ارسال فایل به VirusTotal: {r.status_code}"
@@ -88,7 +85,7 @@ def vt_scan_file(path, filename="file"):
             attrs = r2.json().get("data", {}).get("attributes", {})
             if attrs.get("status") == "completed":
                 return f"🔍 اسکن فایل تموم شد:\n📁 {filename}\n\n" + vt_format_stats(attrs.get("stats", {}))
-        return "⏳ اسکن فایل هنوز تموم نشده (فایل‌های ZIP بزرگ دیرتر تموم میشن). ۱ دقیقه دیگه دوباره همین فایل رو بفرست تا نتیجه آماده رو بگیرم."
+        return "⏳ اسکن فایل هنوز تموم نشده. ۱ دقیقه دیگه دوباره همین فایل رو بفرست."
     except Exception as e: return f"خطا در اسکن فایل: {e}"
 FILE_EXTS = (".apk", ".exe", ".msi", ".dmg", ".ipa", ".zip", ".rar", ".7z", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".mp3", ".mp4", ".mkv", ".bat", ".scr", ".jar", ".iso", ".tar", ".gz")
 def is_file_url(url):
@@ -101,7 +98,7 @@ def vt_scan_link_file(url):
         if clen:
             size_mb = int(clen) / (1024 * 1024)
             if size_mb > 32:
-                return (f"📥 لینک فایل رو چک کردم: حجمش {size_mb:.1f} مگابایته!\n❌ برای آپلود به VirusTotal خیلی بزرگه (سقف رایگان ۳۲ مگه)\n✅ ولی اسکن خود لینک که بالا انجام شد معتبره!\n👉 برای اسکن خود فایل، برو توی virustotal.com و فایل رو خودت آپلود کن (اونجا تا ۶۵۰ مگ قبول می‌کنه)")
+                return f"📥 لینک فایل رو چک کردم: حجمش {size_mb:.1f} مگابایته! برای آپلود به VirusTotal خیلی بزرگه."
         r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30, stream=True)
         if r.status_code != 200: return None
         ctype = r.headers.get("Content-Type", "").lower()
@@ -110,7 +107,7 @@ def vt_scan_link_file(url):
         for chunk in r.iter_content(chunk_size=1024*1024):
             if not chunk: continue
             content += chunk
-            if len(content) > 32 * 1024 * 1024: return "❌ فایل لینک بزرگ‌تر از ۳۲ مگابایته! اسکن لینک بالا معتبره."
+            if len(content) > 32 * 1024 * 1024: return "❌ فایل لینک بزرگ‌تر از ۳۲ مگابایته!"
         fname = url.split("/")[-1].split("?")[0] or "downloaded_file"
         path = f"link_{fname}"
         with open(path, "wb") as f: f.write(content)
@@ -193,12 +190,9 @@ def keep_alive():
     threading.Thread(target=lambda: HTTPServer(("0.0.0.0", port), H).serve_forever(), daemon=True).start()
 keep_alive()
 
-# ---------- مبدل ریال <-> تومان (مثل سایت kitset.ir) ----------
-# فرمول درست: 1 تومان = 10 ریال | 1 ریال = 0.1 تومان
-# نکته: خود سایت توی متنش فرمول رو برعکس نوشته! ولی ابزار سایت درسته. ما فرمول درست رو می‌ذاریم!
+# ---------- مبدل ریال <-> تومان ----------
 def fa_num_to_words(n):
-    try:
-        n = int(n)
+    try: n = int(n)
     except: return ""
     if n == 0: return "صفر"
     if n < 0: return "منفی " + fa_num_to_words(-n)
@@ -228,10 +222,7 @@ def fa_num_to_words(n):
         elif g == 1 and i == 1: out.append("هزار")
         else: out.append(w + " " + scales[i] if w else scales[i])
     return " و ".join(reversed(out))
-
-
-# ---------- حروف <-> عدد (برعکس مبدل بالا) ----------
-FA_WORD_NUM = {"یک":1,"دو":2,"سه":3,"چهار":4,"پنج":5,"شش":6,"هفت":7,"هشت":8,"نه":9,"ده":10,"یازده":11,"دوازده":12,"سیزده":13,"چهارده":14,"پانزده":15,"شانزده":16,"هفده":17,"هجده":18,"نوزده":19,"بیست":20,"سی":30,"چهل":40,"پنجاه":50,"شصت":60,"هفتاد":70,"هشتاد":80,"نود":90,"صد":100,"یکصد":100,"دویست":200,"سیصد":300,"چهارصد":400,"پانصد":500,"ششصد":600,"هفتصد":700,"هشتصد":800,"نهصد":900,"هزار":1000,"میلیون":1000000,"میلیارد":1000000000,"تریلیون":1000000000000,"میلیارد":1000000000}
+FA_WORD_NUM = {"یک":1,"دو":2,"سه":3,"چهار":4,"پنج":5,"شش":6,"هفت":7,"هشت":8,"نه":9,"ده":10,"یازده":11,"دوازده":12,"سیزده":13,"چهارده":14,"پانزده":15,"شانزده":16,"هفده":17,"هجده":18,"نوزده":19,"بیست":20,"سی":30,"چهل":40,"پنجاه":50,"شصت":60,"هفتاد":70,"هشتاد":80,"نود":90,"صد":100,"یکصد":100,"دویست":200,"سیصد":300,"چهارصد":400,"پانصد":500,"ششصد":600,"هفتصد":700,"هشتصد":800,"نهصد":900,"هزار":1000,"میلیون":1000000,"میلیارد":1000000000,"تریلیون":1000000000000}
 FA_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹","0123456789")
 def fa_words_to_num(text):
     toks = re.findall(r'[\u0600-\u06FF]+', text)
@@ -247,21 +238,26 @@ def fa_words_to_num(text):
     return result + current
 def convert_words_or_number(text):
     low = text
-    # حالت 1: "پانصد هزار ریال را به عدد بنویس" -> عدد
     if "به عدد" in low:
         unit = "ریال" if "ریال" in low else ("تومان" if ("تومان" in low or "تومن" in low) else "")
         num = fa_words_to_num(low)
         if num is not None and unit:
-            return f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n= {num:,} {unit}\n\n💡 بدون Groq، با فرمول دقیق حساب شد!"
+            # همیشه معادل رو هم بگو! خواسته شاهرخ: 500M ریال = 50M تومان
+            if unit == "ریال":
+                eq_num = num // 10 if num % 10 == 0 else num / 10
+                eq_str = f"{eq_num:,}" if isinstance(eq_num, int) else f"{eq_num:,.1f}"
+                eq_words = fa_num_to_words(int(eq_num)) if num % 10 == 0 else f"{fa_num_to_words(int(eq_num))} و نیم"
+                return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n"
+                        f"= {num:,} ریال\n= {fa_num_to_words(num)} ریال\n\n"
+                        f"💱 معادلش:\n= {eq_str} تومان\n= {eq_words} تومان")
+            else:
+                eq_num = num * 10
+                return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n"
+                        f"= {num:,} تومان\n= {fa_num_to_words(num)} تومان\n\n"
+                        f"💱 معادلش:\n= {eq_num:,} ریال\n= {fa_num_to_words(eq_num)} ریال")
         if num is not None:
-            # واحد نگفتی! مثل سایت، هر دو رو میگم تا اشتباه نشه!
-            return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n\n"
-                    f"⚠️ واحد رو نگفتی! پس هر دو رو میگم:\n\n"
-                    f"💰 اگه منظورت تومانه:\n= {num:,} تومان (= {num*10:,} ریال)\n\n"
-                    f"💰 اگه منظورت ریاله:\n= {num:,} ریال (= {num//10 if num%10==0 else num/10:,} تومان)\n\n"
-                    f"👉 دفعه بعد بگو: ... تومان به عدد / ... ریال به عدد")
+            return (f"🔢 تبدیل حروف به عدد\n\n📝 {low.strip()}\n\n⚠️ واحد رو نگفتی! پس هر دو رو میگم:\n\n💰 اگه منظورت تومانه:\n= {num:,} تومان (= {num*10:,} ریال)\n\n💰 اگه منظورت ریاله:\n= {num:,} ریال (= {num//10 if num%10==0 else num/10:,} تومان)\n\n👉 دفعه بعد بگو: ... تومان به عدد / ... ریال به عدد")
         return None
-    # حالت 2: "500 میلیون تومان به حروف بنویس" / "500000 به حروف"
     if "به حروف" in low:
         m = re.search(r'([\d,،۰-۹]+)\s*(میلیارد|تریلیون|میلیون|هزار)?', low)
         if not m: return None
@@ -270,49 +266,53 @@ def convert_words_or_number(text):
         mult = {"هزار":1000,"میلیون":1000000,"میلیارد":1000000000,"تریلیون":1000000000000}.get(scale_word,1)
         total = base * mult
         unit = "ریال" if "ریال" in low else ("تومان" if ("تومان" in low or "تومن" in low) else "")
+        # ⚠️ اصلاح جدید: اگه هم عدد کامل نوشتی هم "میلیون" گفتی، یعنی دو بار ضرب شده!
+        # مثلا "500000000 میلیون" = 500000000 × 1000000 = 500 تریلیون! احتمالا منظورت فقط یکیشه!
+        if scale_word and base >= 1000:
+            words_only_num = fa_num_to_words(base)
+            words_total = fa_num_to_words(total)
+            return (f"⚠️ صبر کن استاد! اینجا یه دوگانگی هست!\n\n"
+                    f"📝 تو نوشتی: {low.strip()}\n\n"
+                    f"یعنی هم عدد رو کامل نوشتی ({base:,}) هم گفتی {scale_word}!\n"
+                    f"اگه این دو تا رو ضرب کنیم میشه:\n= {total:,} = {words_total} {unit or 'ریال/تومان'}\n\n"
+                    f"ولی احتمالا منظورت یکی از این دو تاست، درسته؟\n\n"
+                    f"1️⃣ اگه منظورت {base:,} {unit or 'ریال'} بوده:\n= {words_only_num} {unit or 'ریال'}\n\n"
+                    f"2️⃣ اگه منظورت {base} {scale_word} {unit or 'ریال'} بوده:\n= {words_total} {unit or 'ریال'}\n\n"
+                    f"👉 درستش رو بگو:\n• {base} {unit or 'ریال'} به حروف بنویس\n• {base} {scale_word} {unit or 'ریال'} به حروف بنویس")
         if not unit:
-            # واحد نگفتی! مثل سایت اصلی که گزینه انتخاب داره، هر دو رو میگم!
             words = fa_num_to_words(total)
+            return (f"📝 تبدیل عدد به حروف\n\n💰 {total:,}\n\n⚠️ واحد رو نگفتی! پس هر دو رو میگم:\n\n💵 اگه منظورت تومانه:\n= {words} تومان\n(= {total*10:,} ریال)\n\n💵 اگه منظورت ریاله:\n= {words} ریال\n(= {total//10 if total%10==0 else total/10:,} تومان)\n\n👉 دفعه بعد بگو:\n• 500000000 تومان به حروف بنویس\n• 500000000 ریال به حروف بنویس")
+        # همیشه معادل رو هم بگو! خواسته شاهرخ
+        if unit == "ریال":
+            eq_num = total // 10 if total % 10 == 0 else total / 10
+            eq_str = f"{eq_num:,}" if isinstance(eq_num, int) else f"{eq_num:,.1f}"
+            eq_words = fa_num_to_words(int(eq_num)) if total % 10 == 0 else fa_num_to_words(int(eq_num))
             return (f"📝 تبدیل عدد به حروف\n\n"
-                    f"💰 {total:,}\n\n"
-                    f"⚠️ واحد رو نگفتی! پس هر دو رو میگم:\n\n"
-                    f"💵 اگه منظورت تومانه:\n= {words} تومان\n(= {total*10:,} ریال)\n\n"
-                    f"💵 اگه منظورت ریاله:\n= {words} ریال\n(= {total//10 if total%10==0 else total/10:,} تومان)\n\n"
-                    f"👉 دفعه بعد بگو:\n• 500000000 تومان به حروف بنویس\n• 500000000 ریال به حروف بنویس")
-        return f"📝 تبدیل عدد به حروف\n\n💰 {total:,} {unit}\n= {fa_num_to_words(total)} {unit}\n\n💡 بدون Groq، با فرمول دقیق حساب شد!"
+                    f"💰 {total:,} ریال\n= {fa_num_to_words(total)} ریال\n\n"
+                    f"💱 معادلش:\n= {eq_str} تومان\n= {eq_words} تومان")
+        else:
+            eq_num = total * 10
+            return (f"📝 تبدیل عدد به حروف\n\n"
+                    f"💰 {total:,} تومان\n= {fa_num_to_words(total)} تومان\n\n"
+                    f"💱 معادلش:\n= {eq_num:,} ریال\n= {fa_num_to_words(eq_num)} ریال")
     return None
-
 def convert_currency(text):
-    # الگوها: "تبدیل 50000 تومان به ریال" / "50000 تومان" / "5000 ریال به تومان"
     m = re.search(r'([\d,،۰-۹]+)\s*(تومان|تومن|تومان|ریال)', text)
     if not m: return None
-    fa_digits = str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")
-    num_str = m.group(1).replace(",", "").replace("،", "").translate(fa_digits)
+    num_str = m.group(1).replace(",", "").replace("،", "").translate(FA_DIGITS)
     try: num = int(num_str)
     except: return None
     src = m.group(2)
     is_toman = src in ("تومان", "تومن")
-    # جهت: اگه "به ریال" گفته، تومان->ریال؛ اگه "به تومان" گفته، ریال->تومان؛ اگه نگفته، حدس بزن
     if "به ریال" in text: to_rial = True
     elif "به تومان" in text or "به تومن" in text: to_rial = False
-    else: to_rial = is_toman  # "50000 تومان" یعنی به ریال تبدیل کن
+    else: to_rial = is_toman
     if to_rial:
         res = num * 10
-        return (f"💱 تبدیل تومان به ریال\n\n"
-                f"💰 {num:,} تومان\n"
-                f"= {res:,} ریال\n\n"
-                f"📝 به حروف: {fa_num_to_words(res)} ریال\n\n"
-                f"💡 فرمول: تومان × 10 = ریال")
+        return (f"💱 تبدیل تومان به ریال\n\n💰 {num:,} تومان\n= {res:,} ریال\n\n📝 به حروف: {fa_num_to_words(res)} ریال\n\n💡 فرمول: تومان × 10 = ریال")
     else:
-        if num % 10 == 0: res_str = f"{num//10:,}"
-        else: res_str = f"{num/10:,.1f}"
-        res_int = num // 10
-        return (f"💱 تبدیل ریال به تومان\n\n"
-                f"💰 {num:,} ریال\n"
-                f"= {res_str} تومان\n\n"
-                f"📝 به حروف: {fa_num_to_words(res_int)} تومان\n\n"
-                f"💡 فرمول: ریال ÷ 10 = تومان")
-
+        res_str = f"{num//10:,}" if num % 10 == 0 else f"{num/10:,.1f}"
+        return (f"💱 تبدیل ریال به تومان\n\n💰 {num:,} ریال\n= {res_str} تومان\n\n📝 به حروف: {fa_num_to_words(num//10)} تومان\n\n💡 فرمول: ریال ÷ 10 = تومان")
 THINK_PROMPT = """تو دستیار متفکر شاهرخ هستی. مثل یه فیلسوف، دانشمند و تحلیلگر عمیق فکر کن.
 قوانین:
 1. اول مسئله رو تجزیه کن: دقیقا سوال چیه؟
@@ -323,13 +323,11 @@ THINK_PROMPT = """تو دستیار متفکر شاهرخ هستی. مثل یه 
 6. اگه مطمئن نیستی، بگو "مطمئن نیستم" - دروغ نساز!
 7. آخرش یه نتیجه‌گیری کوتاه بده
 فارسی، عمیق ولی واضح بنویس. الکی طولانی نکن."""
-
 DEBATE_PROMPT = """تو یه تحلیلگر بی‌طرف هستی. موضوع رو از 2 طرف کامل تحلیل کن:
 ✅ طرف موافق: 3 دلیل قوی
 ❌ طرف مخالف: 3 دلیل قوی
 ⚖️ قضاوت تو: کدوم قوی‌تره و چرا؟
 فارسی و منصفانه بنویس."""
-
 SYSTEM_PROMPT = "تو دستیار سریع هستی، ربات تلگرامی شاهرخ، با مدل openai/gpt-oss-20b روی Groq. همیشه فارسی، کوتاه و دوستانه جواب بده. صاحب تو شاهرخ هست. هیچ وقت نگو ChatGPT هستی."
 
 ANALYZE_PROMPT = """تو یک تحلیلگر حرفهای و بیطرف هستی. متن یک سایت رو بهت دادم.
@@ -443,18 +441,6 @@ async def process_text(text, update, context):
         is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
         is_music = any(k in text for k in ["آهنگ", "موزیک", "ترانه", "music", "song", "دانلود", "آهنگ چیه"])
 
-        # حروف <-> عدد: اول این رو چک کن (دقیق، بدون Groq)
-        if ("به عدد" in text or "به حروف" in text) and ("تومان" in text or "تومن" in text or "ریال" in text or re.search(r'[\d۰-۹]', text)):
-            conv2 = convert_words_or_number(text)
-            if conv2:
-                await send_long(update.message, conv2, reply_markup=get_keyboard())
-                return
-        # مبدل ریال/تومان: سریع، بدون Groq، بدون فشار - قبل از همه!
-        if any(k in text for k in ["تومان", "تومن", "ریال"]) and re.search(r'[\d۰-۹]', text):
-            conv = convert_currency(text)
-            if conv:
-                await send_long(update.message, conv, reply_markup=get_keyboard())
-                return
         if is_music and not urls:
             await update.message.reply_text("دارم تو Spotify سرچ میکنم... 🎵⚡")
             music_result = search_music(text)
@@ -470,8 +456,6 @@ async def process_text(text, update, context):
                     file_res = vt_scan_link_file(urls[0])
                     if file_res and "کلید VirusTotal" not in file_res:
                         vt_res = vt_res + f"\n\n---\n\n{file_res}"
-                else:
-                    vt_res = vt_res + "\n\n💡 اگه این پست تلگرام خودش یه فایله (مثلا یه برنامه یا PDF)، خود اون پیام فایل رو فوروارد کن توی ربات تا خود فایل رو هم اسکن کنم! فوروارد کردن فقط متن + لینک، فایل رو نمیاره!"
                 await send_long(update.message, vt_res, reply_markup=get_keyboard())
                 text_no_url = re.sub(r'https?://\S+', '', text).strip()
                 is_question = any(k in text for k in ["?", "؟", "چطور", "چگونه", "چیه", "چیست", "نصب کنم", "نصبش کنم", "راهنمایی", "کمک", "تحلیل", "بررسی", "توضیح بده", "آموزش"])
@@ -504,6 +488,16 @@ async def process_text(text, update, context):
             else:
                 extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nحالا با توجه به متن سایت بالا جواب بده."
 
+        if ("به عدد" in text or "به حروف" in text) and ("تومان" in text or "تومن" in text or "ریال" in text or re.search(r'[\d۰-۹]', text)):
+            conv2 = convert_words_or_number(text)
+            if conv2:
+                await send_long(update.message, conv2, reply_markup=get_keyboard())
+                return
+        if any(k in text for k in ["تومان", "تومن", "ریال"]) and re.search(r'[\d۰-۹]', text):
+            conv = convert_currency(text)
+            if conv:
+                await send_long(update.message, conv, reply_markup=get_keyboard())
+                return
         is_think = any(k in text for k in ["عمیق فکر کن", "متفکر", "عمیق فکر", "فلسفه", "فلسفی", "منطق", "مغالطه", "تحلیل عمیق", "از دو طرف", "از 2 طرف", "دو طرفه"])
         is_debate = any(k in text for k in ["از دو طرف", "از 2 طرف", "دو طرفه", "موافق و مخالف", "دعوا", "بحث کن"])
         if is_think or is_debate:
@@ -531,7 +525,7 @@ async def process_text(text, update, context):
     except Exception as e:
         err = str(e)
         if "413" in err or "too large" in err.lower() or "tokens" in err.lower():
-            await update.message.reply_text("⚠️ متن صفحه خیلی بزرگ بود و Groq قبول نکرد! ولی نگران نباش - اسکن VirusTotal که بالا انجام شد معتبره! ✅\n\nدوباره بگو: خلاصه کن، تا با متن کوتاه‌تر برات خلاصه کنم.")
+            await update.message.reply_text("⚠️ متن صفحه خیلی بزرگ بود و Groq قبول نکرد! ولی نگران نباش - اسکن VirusTotal که بالا انجام شد معتبره! ✅")
         else:
             await update.message.reply_text(f"خطا: {e}")
 
@@ -574,7 +568,7 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         doc = update.message.document
         if not doc: return
         fname = doc.file_name or "file"
-        await update.message.reply_text(f"📁 فایل {fname} رو گرفتم! فرقی نمی‌کنه از داخل تلگرام فوروارد شده باشه یا از بیرون - دارم با VirusTotal اسکن میکنم... 🔍🦠\nممکنه ۱ دقیقه طول بکشه...")
+        await update.message.reply_text(f"📁 فایل {fname} رو گرفتم! دارم با VirusTotal اسکن میکنم... 🔍🦠")
         file = await context.bot.get_file(doc.file_id)
         path = f"scan_{fname}"
         await file.download_to_drive(path)
@@ -583,7 +577,6 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except: pass
         await send_long(update.message, res, reply_markup=get_keyboard())
     except Exception as e: await update.message.reply_text(f"خطا در اسکن فایل: {e}")
-
 async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
     try:
@@ -597,7 +590,6 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except: pass
         await send_long(update.message, res, reply_markup=get_keyboard())
     except Exception as e: await update.message.reply_text(f"خطا در اسکن عکس: {e}")
-
 async def media_file_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
     try:
@@ -620,7 +612,6 @@ async def media_file_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         except: pass
         await send_long(update.message, res, reply_markup=get_keyboard())
     except Exception as e: await update.message.reply_text(f"خطا در اسکن فایل: {e}")
-
 async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
     if q.from_user.id != ALLOWED_USER_ID: return
