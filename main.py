@@ -26,7 +26,7 @@ def vt_scan_url(url):
         r = requests.post("https://www.virustotal.com/api/v3/urls", headers=vt_headers(), data={"url": url}, timeout=20)
         if r.status_code not in (200, 201): return f"❌ خطا در ارسال لینک به VirusTotal: {r.status_code}"
         analysis_id = r.json().get("data", {}).get("id", "")
-        for _ in range(6):
+        for _ in range(8):
             time.sleep(5)
             r2 = requests.get(f"https://www.virustotal.com/api/v3/analyses/{analysis_id}", headers=vt_headers(), timeout=20)
             if r2.status_code != 200: continue
@@ -44,21 +44,20 @@ def vt_scan_file(path, filename="file"):
             r = requests.post("https://www.virustotal.com/api/v3/files", headers=vt_headers(), files={"file": (filename, f)}, timeout=60)
         if r.status_code not in (200, 201): return f"❌ خطا در ارسال فایل به VirusTotal: {r.status_code}"
         analysis_id = r.json().get("data", {}).get("id", "")
-        for _ in range(6):
+        for _ in range(12):
             time.sleep(10)
             r2 = requests.get(f"https://www.virustotal.com/api/v3/analyses/{analysis_id}", headers=vt_headers(), timeout=20)
             if r2.status_code != 200: continue
             attrs = r2.json().get("data", {}).get("attributes", {})
             if attrs.get("status") == "completed":
                 return f"🔍 اسکن فایل تموم شد:\n📁 {filename}\n\n" + vt_format_stats(attrs.get("stats", {}))
-        return "⏳ اسکن فایل هنوز تموم نشده، ۱ دقیقه دیگه دوباره فایل رو بفرست."
+        return "⏳ اسکن فایل هنوز تموم نشده (فایل‌های ZIP بزرگ دیرتر تموم میشن). ۱ دقیقه دیگه دوباره همین فایل رو بفرست تا نتیجه آماده رو بگیرم."
     except Exception as e: return f"خطا در اسکن فایل: {e}"
 FILE_EXTS = (".apk", ".exe", ".msi", ".dmg", ".ipa", ".zip", ".rar", ".7z", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".mp3", ".mp4", ".mkv", ".bat", ".scr", ".jar", ".iso", ".tar", ".gz")
 def is_file_url(url):
     low = url.lower().split("?")[0].split("#")[0]
     return low.endswith(FILE_EXTS)
 def vt_scan_link_file(url):
-    """لینک فایل از هر سایتی: خود فایل رو دانلود و اسکن می‌کنه."""
     try:
         r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
         if r.status_code != 200: return None
@@ -228,7 +227,7 @@ def fetch_url_text(url):
         text = soup.get_text(separator="\n")
         lines = [l.strip() for l in text.splitlines() if l.strip()]
         clean = "\n".join(lines)
-        result = f"عنوان صفحه: {title}\n\n" + clean[:10000]
+        result = f"عنوان صفحه: {title}\n\n" + clean[:3000]
         if download_links:
             result += "\n\n[لینک های دانلود پیدا شده]:\n" + "\n".join(download_links)
         return result
@@ -267,9 +266,6 @@ async def process_text(text, update, context):
                 return
 
         if urls:
-            # شاهرخ: هر لینکی، حتی اگه با یه متن فوروارد شده باشه (مثلا "ArcVeePN منتشر + لینک")، اول اسکن میشه!
-            # فرقی نمی‌کنه لینک تلگرام باشه یا سایت بیرونی، یا لینک فایل باشه!
-            # اگه کاربر فقط خواسته آهنگ پیدا کنه و لینک آهنگه، اسکن رو رد کن تا موزیک خراب نشه
             if not is_music:
                 await update.message.reply_text("لینک رو گرفتم! دارم با VirusTotal اسکن میکنم... 🔍🦠\nممکنه ۳۰ ثانیه طول بکشه...")
                 vt_res = vt_scan_url(urls[0])
@@ -311,13 +307,20 @@ async def process_text(text, update, context):
         history.append({"role": "user", "content": text + extra})
         if len(history) > 20: history = history[-20:]
         context.user_data["history"] = history
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}] + history
+        # اگه لینک داره، فقط ۶ پیام آخر رو بفرست تا Groq ارور 413 (توکن زیاد) نده
+        use_history = history[-6:] if urls else history
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}] + use_history
         resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages)
         ans = resp.choices[0].message.content
         history.append({"role": "assistant", "content": ans})
         context.user_data["last_q"] = text; context.user_data["last_a"] = ans
         await send_long(update.message, ans, reply_markup=get_keyboard())
-    except Exception as e: await update.message.reply_text(f"خطا: {e}")
+    except Exception as e:
+        err = str(e)
+        if "413" in err or "too large" in err.lower() or "tokens" in err.lower():
+            await update.message.reply_text("⚠️ متن صفحه خیلی بزرگ بود و Groq قبول نکرد! ولی نگران نباش - اسکن VirusTotal که بالا انجام شد معتبره! ✅\n\nدوباره بگو: خلاصه کن، تا با متن کوتاه‌تر برات خلاصه کنم.")
+        else:
+            await update.message.reply_text(f"خطا: {e}")
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
@@ -383,7 +386,6 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e: await update.message.reply_text(f"خطا در اسکن عکس: {e}")
 
 async def media_file_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """ویدیو، آهنگ، ویدیو مسیج، استیکر - همه‌شون فایلن!"""
     if update.effective_user.id != ALLOWED_USER_ID: return
     try:
         kind, tg_file, fname = None, None, "file"
