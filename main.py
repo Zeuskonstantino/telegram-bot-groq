@@ -263,6 +263,42 @@ WEEKDAYS_FA = {"Monday": "دوشنبه", "Tuesday": "سه‌شنبه", "Wednesda
 MONTHS_FA = {1: "ژانویه", 2: "فوریه", 3: "مارس", 4: "آوریل", 5: "مه", 6: "ژوئن", 7: "ژوئیه", 8: "اوت", 9: "سپتامبر", 10: "اکتبر", 11: "نوامبر", 12: "دسامبر"}
 COUNTRY_FA = {"ایران": "Iran", "آلمان": "Germany", "آلماتی": "Kazakhstan", "قزاقستان": "Kazakhstan", "فرانسه": "France", "پاریس": "France", "انگلیس": "UK", "انگلستان": "UK", "لندن": "UK", "آمریکا": "USA", "ترکیه": "Turkey", "آنکارا": "Turkey", "استانبول": "Turkey", "روسیه": "Russia", "مسکو": "Russia", "چین": "China", "پکن": "China", "ژاپن": "Japan", "توکیو": "Japan", "هند": "India", "دهلی": "India", "عراق": "Iraq", "افغانستان": "Afghanistan", "تاجیکستان": "Tajikistan", "ازبکستان": "Uzbekistan", "آذربایجان": "Azerbaijan", "باکو": "Azerbaijan", "ارمنستان": "Armenia", "گرجستان": "Georgia", "دبی": "UAE", "امارات": "UAE", "عربستان": "Saudi Arabia", "قطر": "Qatar", "کویت": "Kuwait", "بحرین": "Bahrain", "عمان": "Oman", "مصر": "Egypt", "ایتالیا": "Italy", "اسپانیا": "Spain", "هلند": "Netherlands", "سوئیس": "Switzerland", "اتریش": "Austria", "سوئد": "Sweden", "نروژ": "Norway", "دانمارک": "Denmark", "فنلاند": "Finland", "کانادا": "Canada", "برزیل": "Brazil", "استرالیا": "Australia"}
 COUNTRY_FA.update(COUNTRY_FA_EXTRA)
+
+# کد ۲ حرفی کشورها برای API تعطیلات رسمی دنیا (Nager.Date) - رایگان، بدون کلید!
+COUNTRY_CODES = {"Iran": "IR", "USA": "US", "France": "FR", "Germany": "DE", "UK": "GB", "Russia": "RU", "China": "CN", "Japan": "JP", "India": "IN", "Turkey": "TR", "Kazakhstan": "KZ", "Italy": "IT", "Spain": "ES", "Netherlands": "NL", "Switzerland": "CH", "Austria": "AT", "Sweden": "SE", "Norway": "NO", "Denmark": "DK", "Finland": "FI", "Canada": "CA", "Brazil": "BR", "Australia": "AU", "UAE": "AE", "Saudi Arabia": "SA", "Qatar": "QA", "Egypt": "EG", "Iraq": "IQ", "Afghanistan": "AF", "Tajikistan": "TJ", "Uzbekistan": "UZ", "Azerbaijan": "AZ", "Armenia": "AM", "Georgia": "GE", "Korea": "KR", "Greece": "GR", "Poland": "PL", "Ukraine": "UA", "Belgium": "BE", "Portugal": "PT", "Ireland": "IE", "Iceland": "IS", "Romania": "RO", "Hungary": "HU", "Czech": "CZ", "Croatia": "HR", "Serbia": "RS", "Bulgaria": "BG", "Mexico": "MX", "Argentina": "AR", "Chile": "CL", "Colombia": "CO", "Peru": "PE", "Cuba": "CU", "Vietnam": "VN", "Thailand": "TH", "Indonesia": "ID", "Malaysia": "MY", "Singapore": "SG", "Philippines": "PH", "Pakistan": "PK", "Nepal": "NP", "Mongolia": "MN", "Israel": "IL", "Lebanon": "LB", "Syria": "SY", "Jordan": "JO", "Yemen": "YE", "Libya": "LY", "Tunisia": "TN", "Algeria": "DZ", "Morocco": "MA", "Nigeria": "NG", "Kenya": "KE", "Ethiopia": "ET", "South Africa": "ZA", "Lithuania": "LT", "Latvia": "LV", "Estonia": "EE", "Slovakia": "SK"}
+# مناسبت‌های قمری - کلید: (ماه قمری، روز قمری)
+HIJRI_OCCASIONS = {(1,9): "🏴 تاسوعا - روز نهم محرم", (1,10): "🏴 عاشورا - روز دهم محرم - شهادت امام حسین (ع)", (1,1): "🌙 اول محرم - آغاز سال هجری قمری", (2,28): "🏴 رحلت پیامبر اسلام (ص) - ۲۸ صفر", (3,8): "🏴 شهادت امام رضا (ع) - ۸ ربیع‌الاول؟ (تقریبی)", (3,12): "🌙 میلاد پیامبر اسلام (ص) - ۱۲ ربیع‌الاول (اهل سنت)", (3,17): "🌙 میلاد پیامبر اسلام (ص) - ۱۷ ربیع‌الاول (شیعه)", (7,27): "🌙 مبعث پیامبر اسلام (ص) - ۲۷ رجب", (8,15): "🌙 نیمه شعبان - میلاد امام زمان (عج)", (9,1): "🌙 اول ماه رمضان - آغاز روزه", (9,19): "🌙 شب قدر - ۱۹ رمضان", (9,21): "🌙 شب قدر - ۲۱ رمضان", (9,23): "🌙 شب قدر - ۲۳ رمضان", (10,1): "🎉 عید فطر - اول شوال", (12,10): "🎉 عید قربان - دهم ذی‌الحجه", (12,18): "🌙 عید غدیر خم - ۱۸ ذی‌الحجه"}
+def get_api_holidays(country_en, y, m, d):
+    # راه‌حل مناسبت‌های متحرک: API تعطیلات رسمی دنیا! عید پاک، شکرگزاری، کریسمس... همه رو خودش حساب می‌کنه!
+    cc = COUNTRY_CODES.get(country_en)
+    if not cc: return []
+    try:
+        data = fetch_json_retry(f"https://date.nager.at/api/v3/PublicHolidays/{y}/{cc}", tries=2)
+        if not data: return []
+        today_str = f"{y:04d}-{m:02d}-{d:02d}"
+        out = []
+        for h in data:
+            if h.get("date") == today_str:
+                name = h.get("localName") or h.get("name") or ""
+                out.append(f"🏛 تعطیل رسمی: {name}")
+        return out
+    except Exception as e:
+        print(f"Nager holidays error: {e}"); return []
+def get_hijri_occasions(y, m, d):
+    # راه‌حل مناسبت‌های قمری: تبدیل میلادی به قمری با API الاذان!
+    try:
+        data = fetch_json_retry(f"https://api.aladhan.com/v1/gToH/{d:02d}-{m:02d}-{y}", tries=2)
+        if not data: return [], None
+        hijri = data.get("data", {}).get("hijri", {})
+        h_day = int(hijri.get("day", "0") or 0)
+        h_month = int(hijri.get("month", {}).get("number", "0") or 0)
+        h_year = hijri.get("year", "")
+        h_month_name = hijri.get("month", {}).get("ar", "")
+        occ = HIJRI_OCCASIONS.get((h_month, h_day))
+        info = f"{h_day} {h_month_name} {h_year} قمری"
+        return ([occ] if occ else []), info
+    except Exception as e:
+        print(f"Hijri error: {e}"); return [], None
 def get_date_info(text):
     # کشور رو پیدا کن
     country_en = "Iran"; country_fa = "ایران"; lat, lon = CITIES["تهران"]
@@ -301,6 +337,14 @@ def get_date_info(text):
         if country_en == "Iran":
             ir = IRAN_FIXED.get((m, d))
             if ir and ir not in fixed_list: fixed_list.append(ir)
+        # مناسبت‌های متحرک با API: تعطیلات رسمی دنیا + قمری
+        api_hols = get_api_holidays(country_en, y, m, d)
+        for h in api_hols:
+            if h not in fixed_list: fixed_list.append(h)
+        hijri_occs, hijri_info = get_hijri_occasions(y, m, d)
+        if hijri_info: out += f"\n🌙 تاریخ قمری: {hijri_info}"
+        for h in hijri_occs:
+            if h not in fixed_list: fixed_list.append(h)
         if fixed_list:
             out += f"\n\n🎊 مناسبت امروز:\n" + "\n".join(fixed_list)
         # مناسبت‌های قمری/متحرک و محلی (تاسوعا، عاشورا، عید فطر، عید قربان، ماه رمضان، جشن‌های محلی، عزاداری...) رو از Groq بپرس
