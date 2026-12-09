@@ -348,6 +348,12 @@ async def process_text(text, update, context):
                 else:
                     vt_res = vt_res + "\n\n💡 اگه این پست تلگرام خودش یه فایله (مثلا یه برنامه یا PDF)، خود اون پیام فایل رو فوروارد کن توی ربات تا خود فایل رو هم اسکن کنم! فوروارد کردن فقط متن + لینک، فایل رو نمیاره!"
                 await send_long(update.message, vt_res, reply_markup=get_keyboard())
+                # اگه کاربر فقط یه لینک فوروارد کرده و سوالی نپرسیده (مثلا همین پست OpenRung که فقط گفته "ویندوز: لینک - فایل رو باز کن و اجرا کن")، همینجا تموم کن!
+                # نرو سراغ "دارم لینک رو میخونم" و توضیح نصب! چون اون متن، متن خود کاناله، نه سوال شاهرخ!
+                text_no_url = re.sub(r'https?://\S+', '', text).strip()
+                is_question = any(k in text for k in ["?", "؟", "چطور", "چگونه", "چیه", "چیست", "نصب کنم", "نصبش کنم", "راهنمایی", "کمک", "تحلیل", "بررسی", "توضیح بده", "آموزش"])
+                if not is_analyze and not is_question and len(text_no_url) < 120:
+                    return
             await update.message.reply_text("صبر کن دارم لینک رو میخونم... ⏳🔍")
             page_text = fetch_url_text(urls[0])
             if is_analyze:
