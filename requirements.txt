@@ -5,3 +5,4 @@ beautifulsoup4
 Pillow
 rapidocr-onnxruntime
 jdatetime
+opencv-python-headless
