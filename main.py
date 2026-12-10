@@ -1360,6 +1360,7 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if _know0:
                 await send_long(update.message, "📱 این برنامه رو از روی کپشنت شناختم!" + chr(10) + chr(10) + _know0 + chr(10) + chr(10) + "💡 اگه می‌خوای دقیق‌تر بگم کجا چی رو بزنی، بگو: وضعیتش چیه؟ (متصل / قطع) و چی می‌خوای انجام بدی؟", reply_markup=get_keyboard())
                 # بازم ادامه بده تا OCR / بینایی هم امتحان بشه - اگه چیزی خوند، کامل‌تر می‌گم
+            ocr_text = ocr_image_bytes(img_bytes)
             if not ocr_text or len(ocr_text.strip()) < 20:
                 await update.message.reply_text("OCR چیزی نخوند! دارم خود عکس رو با هوش بینایی می‌بینم...")
                 _vis, _verr = vision_describe_image(img_bytes)
@@ -1417,7 +1418,32 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         results = decode_qr_from_bytes(img_bytes)
         if not results:
-            await update.message.reply_text("❌ توی این فایل QR پیدا نکردم!")
+            await update.message.reply_text("QR پیدا نکردم! دارم متن فایل عکس رو می‌خونم (OCR)...")
+            _cap2 = (update.message.caption or "")
+            _know2 = app_knowledge_for(_cap2)
+            if _know2:
+                await send_long(update.message, "📱 این برنامه رو از روی کپشنت شناختم!" + chr(10) + chr(10) + _know2, reply_markup=get_keyboard())
+            ocr_text2 = ocr_image_bytes(img_bytes)
+            if not ocr_text2 or len(ocr_text2.strip()) < 20:
+                _vis2, _verr2 = vision_describe_image(img_bytes)
+                if _vis2: ocr_text2 = _vis2
+            if ocr_text2:
+                if any(k in ocr_text2.lower() for k in ['vless', 'vmess', 'trojan', 'obfs4', 'usque', 'proxy', 'v2ray']):
+                    vpn2 = analyze_vpn_configs(ocr_text2) or analyze_tor_bridges(ocr_text2)
+                    if vpn2:
+                        await send_long(update.message, vpn2, reply_markup=get_keyboard())
+                        return
+                _know3 = app_knowledge_for(ocr_text2 + ' ' + _cap2)
+                _kt = (' [اطلاعات قطعی برنامه]: ' + _know3) if _know3 else ''
+                try:
+                    msgs2 = [{"role": "system", "content": VPN_EXPERT_PROMPT}, {"role": "user", "content": "متن عکس (OCR/بینایی): " + chr(10) + ocr_text2[:3000] + chr(10) + "کپشن: " + _cap2 + _kt + chr(10) + "این عکس از چه برنامه فیلترشکنی هست؟ ساختار داخلیش چیه؟ قدم به قدم بگو چیکار کنه."}]
+                    resp2 = client.chat.completions.create(model="openai/gpt-oss-20b", messages=msgs2)
+                    await send_long(update.message, "📱 تحلیل عکس:" + chr(10) + chr(10) + resp2.choices[0].message.content, reply_markup=get_keyboard())
+                    return
+                except Exception as e2:
+                    await update.message.reply_text("متن عکس: " + ocr_text2[:1000])
+                    return
+            await update.message.reply_text("❌ توی این فایل نه QR پیدا کردم نه متنی خوندم! عکس رو با کپشن اسم برنامه بفرست، مثلا: Usque - این چیه؟")
             return
         for d in results:
             await send_long(update.message, format_qr_result(d), reply_markup=get_keyboard())
