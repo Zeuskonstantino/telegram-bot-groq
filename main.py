@@ -1621,21 +1621,25 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         doc = update.message.document
         if not doc: return
         fname = doc.file_name or "file"
-        # 🍪 اگه فایل کوکی بود (با هر اسمی!)، اسکن نکن! ذخیره‌اش کن برای یوتیوب!
-        # اسم افزونه اینجوریه: www.youtube.com_cookies.txt یا www.youtube.com_cookies(1).json - پس باید "cookie" رو توی اسم چک کنیم، نه اسم دقیق!
         _fl = fname.lower()
-        if "cookie" in _fl and (_fl.endswith(".txt") or _fl.endswith(".json")):
-            await update.message.reply_text(f"🍪 فایل کوکی رو گرفتم! ({fname}) دارم ذخیره‌اش می‌کنم برای یوتیوب...")
-            file = await context.bot.get_file(doc.file_id)
-            _tmp = "cookie_upload_tmp" + (".json" if _fl.endswith(".json") else ".txt")
-            await file.download_to_drive(_tmp)
-            # اگه JSON بود، تبدیلش کن به Netscape txt که yt-dlp بفهمه!
+        # اول سریع بگو گرفتم! تا کاربر بفهمه هندلر کار کرده!
+        await update.message.reply_text(f"📁 فایل {fname} رو گرفتم! دارم بررسی می‌کنم...")
+        # دانلود فایل به یه فایل موقت - بعد بر اساس اسم یا محتوا تصمیم بگیر!
+        file = await context.bot.get_file(doc.file_id)
+        _tmp = "doc_tmp_" + (_uuid.uuid4().hex[:6] + (".json" if _fl.endswith(".json") else ".txt"))
+        await file.download_to_drive(_tmp)
+        try:
+            _content = open(_tmp, encoding="utf-8", errors="ignore").read()
+        except:
+            _content = ""
+        _is_cookie = ("cookie" in _fl and (_fl.endswith(".txt") or _fl.endswith(".json"))) or (".youtube.com" in _content and ("SID" in _content or "SIDCC" in _content or "LOGIN_INFO" in _content))
+        if _is_cookie:
+            # اگه JSON بود، تبدیلش کن به Netscape txt
             try:
-                _txt = open(_tmp, encoding="utf-8", errors="ignore").read()
-                if _fl.endswith(".json") or _txt.strip().startswith("[") or _txt.strip().startswith("{"):
+                if _fl.endswith(".json") or _content.strip().startswith("[") or _content.strip().startswith("{"):
                     import json as _js
                     try:
-                        _data = _js.loads(_txt)
+                        _data = _js.loads(_content)
                         _cookies = _data if isinstance(_data, list) else _data.get("cookies", _data)
                         _lines = ["# Netscape HTTP Cookie File", "# https://curl.haxx.se/rfc/cookie_spec.html", ""]
                         for _c in _cookies:
@@ -1646,7 +1650,6 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                             _lines.append(f"{_dom}\t{_flag}\t{_path}\t{_sec}\t{_exp}\t{_name}\t{_val}")
                         open("cookies.txt","w",encoding="utf-8").write("\n".join(_lines))
                     except Exception as _je:
-                        # اگه JSON خراب بود، همون فایل رو بذار!
                         import shutil as _sh; _sh.copy(_tmp, "cookies.txt")
                 else:
                     import shutil as _sh; _sh.copy(_tmp, "cookies.txt")
@@ -1661,17 +1664,17 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             try: os.remove(_tmp)
             except: pass
             sz = os.path.getsize("cookies.txt") if os.path.exists("cookies.txt") else 0
-            await update.message.reply_text(f"✅ کوکی ذخیره شد! ({fname} -> {sz} بایت)\n\nحالا دوباره همون لینک یوتیوب رو بفرست و بزن MP3 320!\nاین بار باید دانلود بشه! 🎉", reply_markup=get_keyboard())
+            await update.message.reply_text(f"✅ کوکی ذخیره شد! ({fname} -> {sz} بایت)\n\nحالا بزن /cookie تا چک کنی! بعد لینک یوتیوب رو بفرست!", reply_markup=get_keyboard())
             return
+        # اگه کوکی نبود، برو سراغ اسکن ویروس مثل قبل!
         await update.message.reply_text(f"📁 فایل {fname} رو گرفتم! دارم با VirusTotal اسکن میکنم... 🔍🦠")
-        file = await context.bot.get_file(doc.file_id)
-        path = f"scan_{fname}"
-        await file.download_to_drive(path)
-        res = vt_scan_file(path, fname)
-        try: os.remove(path)
+        res = vt_scan_file(_tmp, fname)
+        try: os.remove(_tmp)
         except: pass
         await send_long(update.message, res, reply_markup=get_keyboard())
-    except Exception as e: await update.message.reply_text(f"خطا در اسکن فایل: {e}")
+    except Exception as e:
+        await update.message.reply_text(f"خطا در اسکن فایل: {e}")
+
 async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
     try:
