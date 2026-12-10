@@ -886,7 +886,7 @@ VPN_EXPERT_PROMPT = """تو متخصص فیلترشکن و پروکسی هستی
 3. قدم به قدم راهنمایی کن که کجا چی رو بزنه تا وصل بشه
 4. اگه کانفیگ خرابه، بگو کجاش خرابه
 5. هیچ‌وقت رمز / کلید خصوصی کاربر رو برای کسی نفرست، فقط تحلیل کن.
-جواب رو به فارسی ساده، قدم به قدم، با شماره بده. اگه مطمئن نیستی، بگو 'مطمئن نیستم' و حدس نزن."""
+قانون مهم: اگه بینایی گفته v2rayN ولی منوی چپ Home / Profiles / Proxy / Settings هست و سمت راست TUN + System proxy + Chain proxy + Local proxies 8080/1080 هست، برنامه Usque هست نه v2rayN - اسم رو تصحیح کن و نگو v2rayN! اسم برنامه رو از نوار عنوان پنجره (بالا چپ) بخون، حدس نزن. هیچ‌وقت از تگ HTML مثل <br> یا <table> استفاده نکن - فقط متن ساده و خط جدید! جواب رو به فارسی ساده، قدم به قدم، با شماره بده. اگه مطمئن نیستی، بگو 'مطمئن نیستم' و حدس نزن."""
 def _b64url_decode(s):
     import base64 as _b
     s = (s or '').strip().replace('-', '+').replace('_', '/')
@@ -1028,7 +1028,7 @@ def vision_describe_image(img_bytes):
         # مدل‌های بینایی زنده گروک (آذر 1405 / دسامبر 2026 - طبق صفحه deprecation گروک): qwen3.8-27b مدل بینایی فعلی هست. llama-4-scout (مرده 2026-07-17)، llama-4-maverick (مرده 2026-03-09)، llama-3.2-vision (مرده 2025-04-14)، qwen3.6-27b (مرده 2026-09-14) رو حذف کردم!
         for model in ["qwen/qwen3.8-27b", "qwen/qwen3.6-27b"]:
             try:
-                r = _rq.post("https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}, json={"model": model, "max_tokens": 1000, "messages": [{"role": "user", "content": [{"type": "text", "text": "This is a screenshot of a VPN / proxy app. What app is it? Is it Connected or Disconnected? List all visible buttons, menus, fields and settings, and transcribe all visible text."}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}]}, timeout=50)
+                r = _rq.post("https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}, json={"model": model, "max_tokens": 1000, "messages": [{"role": "user", "content": [{"type": "text", "text": "STEP 1 - Read the app name from the WINDOW TITLE BAR at the very top-left of the window (e.g. Usque, V2rayNG, NekoBox, Hiddify). That title IS the app name - do NOT guess another app. STEP 2 - Is it Connected or Disconnected? STEP 3 - List all visible buttons, menus, fields and settings, and transcribe all visible text. IMPORTANT: If the left menu is Home / Profiles / Proxy / Settings AND the right panel has TUN + System proxy + Chain proxy + Local proxies 127.0.0.1:8080 and 127.0.0.1:1080, the app is Usque, NOT v2rayN - even if the UI looks similar. Never call Usque v2rayN."}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}]}, timeout=50)
                 if r.status_code == 200:
                     txt = (r.json().get("choices", [{}])[0].get("message", {}).get("content", "") or "").strip()
                     if txt: return txt, ""
@@ -1058,6 +1058,12 @@ def app_knowledge_for(text):
     for k, v in APP_KNOWLEDGE.items():
         if k in low: return v
     return ''
+def clean_ai_text(t):
+    import re as _re2
+    t = _re2.sub(r"<[^>]+>", "", t or "")
+    t = t.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    return t.strip()
+
 
 async def process_text(text, update, context):
     try:
@@ -1387,7 +1393,7 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if _know: _know_txt = ' [اطلاعات قطعی برنامه]: ' + _know
                     msgs = [{"role": "system", "content": VPN_EXPERT_PROMPT}, {"role": "user", "content": f"متن خونده‌شده از عکس (OCR):\n{ocr_text[:3000]}\n\nتوضیح کاربر (کپشن عکس): {caption}{_know_txt}\n\nاین عکس از چه برنامه فیلترشکن / پروکسی‌ایه؟ ساختار داخلیش چیه؟ قدم به قدم بگو کجا چی رو بزنه تا وصل بشه. اگه مطمئن نیستی بگو مطمئن نیستم."}]
                     resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=msgs)
-                    await send_long(update.message, f"📱 تحلیل عکس:\n\n📝 متنی که از عکس خوندم:\n{ocr_text[:800]}\n\n---\n\n{resp.choices[0].message.content}", reply_markup=get_keyboard())
+                    await send_long(update.message, "📱 تحلیل عکس:" + chr(10) + chr(10) + clean_ai_text(resp.choices[0].message.content), reply_markup=get_keyboard())
                     return
                 except Exception as e:
                     await update.message.reply_text(f"📝 متنی که از عکس خوندم:\n{ocr_text[:1000]}\n\n(تحلیل هوش مصنوعی خطا خورد: {e})")
@@ -1439,7 +1445,7 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 try:
                     msgs2 = [{"role": "system", "content": VPN_EXPERT_PROMPT}, {"role": "user", "content": "متن عکس (OCR/بینایی): " + chr(10) + ocr_text2[:3000] + chr(10) + "کپشن: " + _cap2 + _kt + chr(10) + "این عکس از چه برنامه فیلترشکنی هست؟ ساختار داخلیش چیه؟ قدم به قدم بگو چیکار کنه."}]
                     resp2 = client.chat.completions.create(model="openai/gpt-oss-20b", messages=msgs2)
-                    await send_long(update.message, "📱 تحلیل عکس:" + chr(10) + chr(10) + resp2.choices[0].message.content, reply_markup=get_keyboard())
+                    await send_long(update.message, "📱 تحلیل عکس:" + chr(10) + chr(10) + clean_ai_text(resp2.choices[0].message.content), reply_markup=get_keyboard())
                     return
                 except Exception as e2:
                     await update.message.reply_text("متن عکس: " + ocr_text2[:1000])
