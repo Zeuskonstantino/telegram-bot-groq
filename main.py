@@ -1253,6 +1253,49 @@ def media_keyboard():
         [InlineKeyboardButton("🎬 Video 1080 - تماشا + دانلود", callback_data="dl_1080")],
         [InlineKeyboardButton("🎬 Video 1440 - تماشا + دانلود", callback_data="dl_1440")],
     ])
+
+def _get_cookiefile():
+    # راه 1: فایل cookies.txt کنار main.py (تو گیت‌هاب بذار) / راه 2: متغیر YT_COOKIES توی رندر
+    try:
+        if os.getenv("YT_COOKIES"):
+            p = "/tmp/cookies.txt"
+            open(p,"w",encoding="utf-8").write(os.getenv("YT_COOKIES"))
+            return p
+        for cand in ("cookies.txt","/tmp/cookies.txt","./cookies.txt"):
+            if os.path.exists(cand) and os.path.getsize(cand) > 100:
+                return cand
+    except: pass
+    return None
+
+def _try_cobalt(url: str, mode: str, outdir: str):
+    # فالبک: اگه یوتیوب yt-dlp رو بلاک کرد، از Cobalt استفاده کن (سرور Cobalt IP تمیز داره!)
+    # Cobalt API: https://api.cobalt.tools
+    import requests as _rq
+    is_audio = (mode == "dl_mp3")
+    payload = {"url": url, "vCodec": "h264", "vQuality": "1080" if mode=="dl_1080" else "1440",
+               "aFormat": "mp3" if is_audio else "best", "isAudioOnly": is_audio, "isNoTTWatermark": True, "filenamePattern": "basic"}
+    if mode == "dl_1080": payload["vQuality"] = "1080"
+    if mode == "dl_1440": payload["vQuality"] = "1440"
+    # Cobalt instance های عمومی - به ترتیب امتحان کن
+    for api in ("https://api.cobalt.tools", "https://cobalt-api.kwiatekmiki.com", "https://api.cobalt.tools/"):
+        try:
+            r = _rq.post(api, json=payload, headers={"Accept":"application/json","Content-Type":"application/json"}, timeout=30)
+            if r.status_code != 200: continue
+            j = r.json()
+            tunnel = j.get("url")
+            if not tunnel: continue
+            ext = "mp3" if is_audio else "mp4"
+            out = os.path.join(outdir, _uuid.uuid4().hex[:8] + "." + ext)
+            rr = _rq.get(tunnel, timeout=120, headers={"User-Agent":"Mozilla/5.0"})
+            if rr.status_code != 200 or len(rr.content) < 10000: continue
+            open(out,"wb").write(rr.content)
+            title = j.get("filename","media") or "media"
+            return out, title
+        except Exception as e:
+            print(f"cobalt {api} failed: {e}")
+            continue
+    raise RuntimeError("Cobalt هم نتونست دانلود کنه!")
+
 def _run_ytdlp(url: str, mode: str, outdir: str):
     import yt_dlp
     uid = _uuid.uuid4().hex[:8]
@@ -1285,6 +1328,9 @@ def _run_ytdlp(url: str, mode: str, outdir: str):
                         "quiet": True, "no_warnings": True, "noplaylist": True, "max_filesize": 500*1024*1024,
                         "http_headers": {"User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"},
                         "extractor_args": {"youtube": ext_args} if is_yt else {}}
+            _cf = _get_cookiefile()
+            if _cf: opts["cookiefile"] = _cf
+            # PO Token: اگه پلاگین bgutil نصب باشه، yt-dlp خودش ازش استفاده می‌کنه!
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=True)
                 title = (info or {}).get("title", "media") or "media"
@@ -1304,6 +1350,13 @@ def _run_ytdlp(url: str, mode: str, outdir: str):
             if ai < len(attempts)-1:
                 continue
             raise last_err
+    # اگه همه تلاش‌های yt-dlp برای یوتیوب شکست خورد، Cobalt رو امتحان کن!
+    if is_yt:
+        try:
+            print("yt-dlp failed, trying Cobalt fallback...")
+            return _try_cobalt(url, mode, outdir)
+        except Exception as ce:
+            print(f"Cobalt fallback failed: {ce}")
     raise last_err or RuntimeError("دانلود نشد!")
 
 async def handle_media_download(update, context, mode: str):
@@ -1338,7 +1391,7 @@ async def handle_media_download(update, context, mode: str):
         if "Private" in err or "Login required" in err or "login" in err.lower():
             msg = "❌ این پست خصوصیه یا نیاز به لاگین داره!\nپیج‌های عمومی رو بفرست، اونا اوکی‌ان!"
         elif "Sign in to confirm" in err or "not a bot" in err or "cookies" in err.lower():
-            msg = "❌ یوتیوب گفت: مطمئن نیستم ربات نیستی! (IP رندر رو بلاک کرده!)\n\n💡 راه‌حل:\n1️⃣ 5 دقیقه صبر کن، دوباره همون لینک رو بفرست (گاهی خودش درست میشه!)\n2️⃣ یه لینک دیگه از همون آهنگ بفرست!\n3️⃣ اگه بازم نشد، بگو کوکی یوتیوب رو به ربات اضافه کنم (با یه فایل cookies.txt)!"
+            msg = "❌ یوتیوب IP رندر رو بلاک کرده! (هم yt-dlp هم Cobalt رو امتحان کردم!)\n\n💡 راه قطعی: فایل cookies.txt یوتیوب رو بذار توی گیت‌هاب!\n(توی مرورگرت با اکانت گوگل لاگین کن، با افزونه Get cookies.txt Locally خروجی بگیر، فایل رو بذار کنار main.py)\n\n❌ یوتیوب گفت: مطمئن نیستم ربات نیستی! (IP رندر رو بلاک کرده!)\n\n💡 راه‌حل:\n1️⃣ 5 دقیقه صبر کن، دوباره همون لینک رو بفرست (گاهی خودش درست میشه!)\n2️⃣ یه لینک دیگه از همون آهنگ بفرست!\n3️⃣ اگه بازم نشد، بگو کوکی یوتیوب رو به ربات اضافه کنم (با یه فایل cookies.txt)!"
         elif "Video unavailable" in err or "removed" in err.lower():
             msg = "❌ این ویدیو پاک شده یا در دسترس نیست!"
         elif "ffmpeg" in err.lower() or "ffprobe" in err.lower():
