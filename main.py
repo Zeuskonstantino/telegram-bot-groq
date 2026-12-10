@@ -1628,6 +1628,7 @@ async def cookie_status_handler(update: Update, context: ContextTypes.DEFAULT_TY
         await update.message.reply_text(f"✅ کوکی هست!\n📁 فایل: {cf}\n📦 حجم: {sz} بایت\n\nحالا لینک یوتیوب رو بفرست!", reply_markup=get_keyboard())
 
 async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    import uuid as _uuid, glob as _glob, shutil as _sh
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text(f"⛔ این ربات خصوصیه. آیدی تو: {update.effective_user.id}"); return
     try:
@@ -2209,10 +2210,10 @@ app.add_handler(CommandHandler("vpncheck", vpncheck_cmd))
 app.add_handler(CommandHandler("vpnadd", vpnadd_cmd))
 app.add_handler(CommandHandler("vpndel", vpndel_cmd))
 app.add_handler(CommandHandler("vpn", vpninfo_cmd))
+app.add_handler(MessageHandler(filters.Document.ALL, document_handler))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 app.add_handler(MessageHandler(filters.VOICE, voice_handler))
 app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
-app.add_handler(MessageHandler(filters.Document.ALL, document_handler))
 app.add_handler(MessageHandler(filters.VIDEO | filters.AUDIO | filters.VIDEO_NOTE | filters.Sticker.ALL, media_file_handler))
 app.add_handler(CallbackQueryHandler(button_click))
 
