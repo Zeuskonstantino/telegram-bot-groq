@@ -1254,21 +1254,13 @@ def media_keyboard():
         [InlineKeyboardButton("🎬 Video 1440 - تماشا + دانلود", callback_data="dl_1440")],
     ])
 
-_EMBEDDED_COOKIES = '# Netscape HTTP Cookie File\n# https://curl.haxx.se/rfc/cookie_spec.html\n# This is a generated file! Do not edit.\n\n.youtube.com\tTRUE\t/\tTRUE\t1812469932\tVISITOR_PRIVACY_METADATA\tCgJERRIEEgAgEA%3D%3D\n.youtube.com\tTRUE\t/\tTRUE\t1831477941\tPREF\ttz=Asia.Tehran\n.youtube.com\tTRUE\t/\tTRUE\t1829148816\tSOCS\tCAISFAgDEgoxMDIzMzU3ODEyGgJlbiABGgYIgNXz1wY\n.youtube.com\tTRUE\t/\tTRUE\t1812469489\t__Secure-YNID\tCusBCAUSnQEBDB6PDJyK-mg1km0cA_ubrwqLsyEEhJEwN1CkBOpsTFQ7G7OfBvcgNitn7omXXipn5G5gDbOWFVVlEIf_7k6bD9AEnJw-6aZ7BbMc9afjtjgl9sRSN70R7M80tRUAHOEMfdKLnSrB-EaN27qsFze1F5wKh6FQVORUb-VqVxBqed4Co5zhqpN_dcFaF29QoDzKd0wvP-cCUnvkLHOuKAUyRQEcWPVq3aZNET3UrTnl5ZWduNqcOSzx74ybX29K9_BsA9P29lvpeSGwLgMxPgeZYNU0TzCfVSiOSWIRVKYbt-zn04S1Dg\n.youtube.com\tTRUE\t/\tTRUE\t1812469932\tVISITOR_INFO1_LIVE\tpedC2bZkxUM\n.youtube.com\tTRUE\t/\tTRUE\t1828453504\t__Secure-1PSIDTS\tsidts-CjQBHe78gQozROKnpJzDeXKBEjaL-xRTQI5fPMjyE8WUbcrDL3VWZ6sHimqL5VDDA4KbMJ2fEAA\n.youtube.com\tTRUE\t/\tTRUE\t1828453504\t__Secure-3PSIDTS\tsidts-CjQBHe78gQozROKnpJzDeXKBEjaL-xRTQI5fPMjyE8WUbcrDL3VWZ6sHimqL5VDDA4KbMJ2fEAA\n.youtube.com\tTRUE\t/\tFALSE\t1831477498\tHSID\tAoeM4y0YhO6FxEiSw\n.youtube.com\tTRUE\t/\tTRUE\t1831477498\tSSID\tAoc-WPgJIgZvz2xze\n.youtube.com\tTRUE\t/\tFALSE\t1831477498\tAPISID\tL0WxeSHwg8Hd860w/Aotoek0Bgq27NKU-T\n.youtube.com\tTRUE\t/\tTRUE\t1831477498\tSAPISID\tzQVlsjZM4Q026FU4/Aq0Pmq3UvHJmVkYtU\n.youtube.com\tTRUE\t/\tTRUE\t1831477498\t__Secure-1PAPISID\tzQVlsjZM4Q026FU4/Aq0Pmq3UvHJmVkYtU\n.youtube.com\tTRUE\t/\tTRUE\t1831477498\t__Secure-3PAPISID\tzQVlsjZM4Q026FU4/Aq0Pmq3UvHJmVkYtU\n.youtube.com\tTRUE\t/\tFALSE\t1831477498\tSID\tg.a000Fwnksz7dYhsqf4uEt5l56l9UGbRjMxhocUAVO5UVR5Z5TsCWywPDfFcwxhVzsdw0khj06AACgYKAQUSARcSFQHGX2Midmakdn-JBJvMSh3Iy4_RMBoVAUF8yKp-S3weSRJYjwjVepFs-d1I0076\n.youtube.com\tTRUE\t/\tTRUE\t1831477498\t__Secure-1PSID\tg.a000Fwnksz7dYhsqf4uEt5l56l9UGbRjMxhocUAVO5UVR5Z5TsCWZV78BtLqLE1XLhtFJAYSUAACgYKAdYSARcSFQHGX2Mi0zT0_IorRcMqHG0O39riahoVAUF8yKpttts8bOz52fvWFZQ1CXJO0076\n.youtube.com\tTRUE\t/\tTRUE\t1831477498\t__Secure-3PSID\tg.a000Fwnksz7dYhsqf4uEt5l56l9UGbRjMxhocUAVO5UVR5Z5TsCW8P-dgaZS0x2FkU99Jbsy7QACgYKAbgSARcSFQHGX2MigIpnGbCmWJmLuY4P5gQ5XhoVAUF8yKpVjIu3v7JHd6gYyEtsjple0076\n.youtube.com\tTRUE\t/\tFALSE\t1828453939\tSIDCC\tAPD_SKGLggnaoQ2XGnvNMNC65GnQjKLV0JIpjfQC8V40iX70Qoz0afOdUta6woyzo5BIvl17Og\n.youtube.com\tTRUE\t/\tTRUE\t1828453939\t__Secure-1PSIDCC\tAPD_SKGN9HAT8qn8YccYR5MXzANVNJSHMWnWF6Zx6mflDAPMm6T2_TtirAyRN56MUsgO3Wu9Yw\n.youtube.com\tTRUE\t/\tTRUE\t1828453939\t__Secure-3PSIDCC\tAPD_SKHnuqzQl72pxhOcHZSmLQ2DSN4GC_yLKo9M21fElcf1UjPeEZxVWDc4RzFOjPXUHlXt\n.youtube.com\tTRUE\t/\tTRUE\t0\tYSC\tC904CdfoPOw\n.youtube.com\tTRUE\t/\tTRUE\t1831477498\tLOGIN_INFO\tAFmmF2swRQIhANcWgdfnfhM90k-IoN2BAcXzy0a93y4dE4gISYE_ZVYQAiBbo-qa89ZAFlwhd9dTYYa4ns0oS8fLRVB28k2q8qOZtQ:QUQ3MjNmeEJWeHYxWlRsQWhMcW45S1kyeTNRWkZaNl9SeTBZV2c0VnZiMHFpcjRjOXdUbUlKeGdZYXktU3d3YUdjbno4NFA3dVVKNGpweUFDdXJKVkVwZkNrYXdpV2JoZHB4OFRjYU5hbi1JN1pnM3VXMHl6ZE1BdXdQbWV5M0l2bWs3OE5iYmR5YmhBVDcwNzQwa1NaU1VfbDRLRWlfWFB3\n.youtube.com\tTRUE\t/\tTRUE\t1796919292\tGPS\t1\n.youtube.com\tTRUE\t/\tTRUE\t1812469932\t__Secure-ROLLOUT_TOKEN\tCPjVqpWv4dWJGBDC87b4mMmYAxjC87b4mMmYAw%3D%3D\n.youtube.com\tTRUE\t/\tTRUE\t1812469491\t__Secure-ROLLOUT_TOKEN\tCIimpbu3q8bfeRD8_bDN_ZGYAxj2lpell8mYAw%3D%3D\n'
+_EMBEDDED_COOKIES = ''  # REVERT: no cookies
 
 def _get_cookiefile():
+    # REVERT: YouTube download OFF - back to initial settings, no cookies needed!
+    return None
+def _get_cookiefile_DISABLED():
     try:
-        # FIX 1521: Fresh pasted cookies.txt is NEWER than embedded -> use it first!
-        # Old code always returned embedded and ignored the fresh 3127-byte file you pasted!
-        for _fresh in ("cookies.txt", "./cookies.txt"):
-            if os.path.exists(_fresh) and os.path.getsize(_fresh) > 500:
-                try:
-                    _t = open(_fresh, encoding="utf-8", errors="ignore").read()
-                    if "SID" in _t and ".youtube.com" in _t:
-                        import shutil as _sh; _sh.copy(_fresh, "/tmp/cookies.txt")
-                        return "/tmp/cookies.txt"
-                except Exception:
-                    pass
         if _EMBEDDED_COOKIES and "SID" in _EMBEDDED_COOKIES:
             _p = "/tmp/cookies.txt"
             open(_p,"w",encoding="utf-8").write(_EMBEDDED_COOKIES)
@@ -1470,12 +1462,11 @@ def _run_ytdlp(url: str, mode: str, outdir: str):
     print(f"yt-dlp: has_cookie={_has_cookie}")
     if is_yt:
         if _has_cookie:
-            # FIX 1521: web first = bot-check! android/ios first = bypasses bot-check with cookies!
             attempts = [
-                {"player_client": ["android"], "player_skip": ["webpage","configs"], "po_token": ["android+gb"]},
-                {"player_client": ["ios"], "player_skip": ["webpage","configs"], "po_token": ["ios+gb"]},
-                {"player_client": ["android_music"], "player_skip": ["webpage"]},
+                {"player_client": ["web"]},
                 {"player_client": ["web","android","ios"]},
+                {"player_client": ["android"], "player_skip": ["webpage","configs"]},
+                {"player_client": ["ios"], "player_skip": ["webpage","configs"]},
             ]
         else:
             attempts = [
@@ -1504,15 +1495,6 @@ def _run_ytdlp(url: str, mode: str, outdir: str):
                         "extractor_args": {"youtube": ext_args} if is_yt else {}}
             _cf = _get_cookiefile()
             if _cf: opts["cookiefile"] = _cf
-            # FIX 1521: impersonate Chrome + PO token plugin (bgutil) helps bypass bot-check
-            try: opts["impersonate"] = "chrome"
-            except Exception: pass
-            opts["extractor_args"] = {"youtube": {"po_token": ["android+gb", "ios+gb"]}} if is_yt else {}
-            # keep player_client attempts below - merge po_token into extractor_args
-            if is_yt and ext_args:
-                _ea = dict(opts.get("extractor_args", {}).get("youtube", {}))
-                _ea.update(ext_args)
-                opts["extractor_args"] = {"youtube": _ea}
             # PO Token: اگه پلاگین bgutil نصب باشه، yt-dlp خودش ازش استفاده می‌کنه!
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=True)
@@ -1553,6 +1535,15 @@ def _run_ytdlp(url: str, mode: str, outdir: str):
     raise last_err or RuntimeError("دانلود نشد!")
 
 async def handle_media_download(update, context, mode: str):
+    # REVERT: YouTube download disabled - bot back to initial settings!
+    try:
+        q = update.callback_query
+        await q.answer("YouTube download OFF")
+        await q.message.reply_text("📵 دانلود یوتیوب خاموشه استاد!\n\nبرگشتیم به تنظیمات اولیه - ربات برای چت، VPN، QR، اسکن، ترجمه و بقیه کارها کار می‌کنه! ✅\n\nیوتیوب رو بی‌خیال شدیم تا ربات سالم بمونه! 🙏", reply_markup=get_keyboard())
+    except Exception:
+        pass
+    return
+async def handle_media_download_DISABLED(update, context, mode: str):
     q = update.callback_query
     url = context.user_data.get("last_media_url")
     if not url:
@@ -2280,12 +2271,4 @@ if __name__ == "__main__":
         print(f"Keep-alive server on PORT {_port}")
     except Exception as _e:
         print(f"keep-alive failed (ignore): {_e}")
-    # FIX 1522: Conflict = 2 bot instances polling with same token!
-    # Drop old pending updates + delete webhook so only this instance gets messages
-    try:
-        import asyncio as _aio
-        _aio.get_event_loop().run_until_complete(app.bot.delete_webhook(drop_pending_updates=True))
-        print("webhook deleted, pending dropped")
-    except Exception as _e:
-        print(f"delete_webhook ignore: {_e}")
-    app.run_polling(drop_pending_updates=True, allowed_updates=["message", "callback_query"])
+    app.run_polling(drop_pending_updates=True)
