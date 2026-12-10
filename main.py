@@ -1521,6 +1521,29 @@ VPN_WATCH_LIST = [
   {"name": "DNSRecon (DNS Scanner)", "repo": "darkoperator/dnsrecon", "cat": "DNS Scanner", "country": "INT", "note": "DNS Scanner - شناسایی DNS"},
   {"name": "Subfinder (DNS Scanner)", "repo": "projectdiscovery/subfinder", "cat": "DNS Scanner", "country": "INT", "note": "DNS Scanner - پیدا کردن ساب‌دامین"},
 ]
+# ============ فقط معتبرها! - فیلتر سختگیرانه (دستور استاد) ============
+VPN_DENYLIST = {"forcecarpenterhearth/freelllm-hub", "topazbroot/proton-vpn-unlimited", "kjgx66f/homeiphunter", "alexcalic/cloudfriend-security", "brickedoctrix/kaspersky-vpn-unlimited", "modulefab/hotspot-shield-premium", "linequartermaster/expressvpn-prime-free"}
+# 7 تای جعلی قبلی (freelllm-hub = LLM نه VPN، بقیه = کرک / پریمیوم رایگان / جعلی) - هرگز اضافه نشن!
+VPN_BLOCK_WORDS = ["premium", "unlimited", "prime-free", "prime free", "crack", "cracked", "keygen", "license key", "hack", "mod apk", "modded", "unlocked", "pro free", "paid free", "vip free", "freelllm", "llm", "chatgpt", "openai", "ai hub", "ai-hub", "crypto", "bitcoin", "miner", "casino", "betting"]
+VPN_MUST_WORDS = ["vpn", "proxy", "antidpi", "anti-dpi", "dpi bypass", "bypass", "dns", "shadowsocks", "vless", "vmess", "trojan", "wireguard", "tor", "sing-box", "xray", "clash", "hysteria", "tuic", "outline", "psiphon", "goodbyedpi", "byedpi", "zapret", "spoofdpi", "dnscrypt", "socks", "openvpn", "amnezia"]
+def vpn_is_valid_candidate(repo_full, desc, stars, is_fork):
+    if not repo_full: return False
+    if repo_full.lower() in VPN_DENYLIST: return False
+    if is_fork: return False
+    if (stars or 0) < 200: return False
+    hay = (repo_full + " " + (desc or "")).lower()
+    if any(w in hay for w in VPN_BLOCK_WORDS): return False
+    if not any(w in hay for w in VPN_MUST_WORDS): return False
+    return True
+def vpn_filter_list(lst):
+    out = []
+    for x in lst:
+        r = (x.get("repo") or "").lower()
+        if r in VPN_DENYLIST: continue
+        if x.get("cat") == "NEW":
+            if not vpn_is_valid_candidate(x.get("repo",""), x.get("note",""), x.get("stars",0), False): continue
+        out.append(x)
+    return out
 def vpn_load_json(fname, default):
     try:
         import json as _j
@@ -1537,7 +1560,7 @@ def vpn_get_list():
     out = list(VPN_WATCH_LIST)
     for x in extra:
         if x.get("name","").lower() not in seen_names: out.append(x)
-    return out
+    return vpn_filter_list(out)
 def github_headers():
     h = {"Accept": "application/vnd.github+json", "User-Agent": "Shahrokh-VPN-Watcher"}
     tok = os.getenv("GITHUB_TOKEN")
@@ -1561,11 +1584,11 @@ def github_search_new_vpn():
         import requests as _rq, datetime as _dt
         week_ago = (_dt.date.today() - _dt.timedelta(days=7)).isoformat()
         q = "vpn+OR+proxy+OR+antidpi+OR+dns+created:>" + week_ago
-        r = _rq.get("https://api.github.com/search/repositories?q=" + q + "&sort=stars&order=desc&per_page=10", headers=github_headers(), timeout=20)
+        r = _rq.get("https://api.github.com/search/repositories?q=" + q + "&sort=stars&order=desc&per_page=20", headers=github_headers(), timeout=20)
         if r.status_code != 200: return []
         out = []
         for d in r.json().get("items", []):
-            if (d.get("stargazers_count",0) or 0) < 50: continue
+            if not vpn_is_valid_candidate(d.get("full_name",""), d.get("description",""), d.get("stargazers_count",0), d.get("fork", False)): continue
             out.append({"name": d.get("full_name",""), "repo": d.get("full_name",""), "cat": "NEW", "country": "?", "note": (d.get("description","") or "")[:150] + " | stars: " + str(d.get("stargazers_count",0)), "stars": d.get("stargazers_count",0)})
         return out
     except Exception as e:
@@ -1625,11 +1648,13 @@ async def vpn_watcher_loop(app):
             cur_repos = {x.get("repo","").lower() for x in cur}
             extra = vpn_load_json(VPN_LIST_FILE, [])
             changed = False
+            pending = vpn_load_json("vpn_pending.json", [])
+            pending_repos = {x.get("repo","").lower() for x in pending}
             for nb in newbies:
-                if nb["repo"].lower() not in cur_repos:
-                    extra.append(nb); changed = True
-                    await app.bot.send_message(chat_id=ALLOWED_USER_ID, text="🆕 فیلترشکن / پروکسی جدید پیدا شد و خودش به لیست اضافه شد!" + chr(10) + chr(10) + "📌 " + nb["repo"] + chr(10) + "⭐ ستاره: " + str(nb.get("stars",0)) + chr(10) + "📝 " + nb.get("note","") + chr(10) + chr(10) + "🔗 https://github.com/" + nb["repo"] + chr(10) + "⚠️ قبل از نصب، با VirusTotal چک کن!")
-            if changed: vpn_save_json(VPN_LIST_FILE, extra)
+                if nb["repo"].lower() in cur_repos or nb["repo"].lower() in pending_repos: continue
+                pending.append(nb)
+                vpn_save_json("vpn_pending.json", pending)
+                await app.bot.send_message(chat_id=ALLOWED_USER_ID, text="🆕 فیلترشکن جدید پیدا شد - ولی خودش اضافه نکردم! اول تو تایید کن:" + chr(10) + chr(10) + "📌 " + nb["repo"] + chr(10) + "⭐ ستاره: " + str(nb.get("stars",0)) + chr(10) + "📝 " + nb.get("note","") + chr(10) + chr(10) + "🔗 https://github.com/" + nb["repo"] + chr(10) + chr(10) + "✅ اگه معتبره، بفرست:" + chr(10) + "/vpnadd " + nb["repo"].split("/")[-1] + " | " + nb["repo"] + chr(10) + "❌ اگه جعلیه، کاری نکن - خودش به لیست اضافه نمیشه!" + chr(10) + "⚠️ قبل از نصب، با VirusTotal چک کن!")
         except Exception as e: print(f"watcher loop error: {e}")
         await asyncio.sleep(7200)
 async def vpnlist_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1665,6 +1690,8 @@ async def vpnadd_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     arg = " ".join(context.args or [])
     if "|" not in arg: await update.message.reply_text("فرمت: /vpnadd نام | owner/repo" + chr(10) + "مثال: /vpnadd MyVPN | user/myvpn"); return
     name, repo = [x.strip() for x in arg.split("|", 1)]
+    if repo.lower() in VPN_DENYLIST: await update.message.reply_text("🚨 این ریپو توی لیست سیاهه (جعلی / کرک / LLM)! اضافه نکردم!"); return
+    if any(w in (name + " " + repo).lower() for w in VPN_BLOCK_WORDS): await update.message.reply_text("🚨 اسم یا ریپو کلمه مشکوک داره (premium / unlimited / crack / ...)! اضافه نکردم - اگه مطمئنی معتبره، بگو!"); return
     extra = vpn_load_json(VPN_LIST_FILE, [])
     if any(x.get("name","").lower() == name.lower() for x in extra) or any(x.get("name","").lower() == name.lower() for x in VPN_WATCH_LIST): await update.message.reply_text("این اسم قبلا توی لیسته!"); return
     extra.append({"name": name, "repo": repo, "cat": "USER", "country": "?", "note": "اضافه شده توسط استاد"})
