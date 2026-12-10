@@ -1025,17 +1025,18 @@ def vision_describe_image(img_bytes):
         except Exception as e2:
             b64 = _b.b64encode(img_bytes).decode()
         last_err = ""
-        for model in ["meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct", "llama-3.2-90b-vision-preview"]:
+        # مدل‌های بینایی زنده گروک (آذر 1405 / دسامبر 2026 - طبق صفحه deprecation گروک): qwen3.8-27b مدل بینایی فعلی هست. llama-4-scout (مرده 2026-07-17)، llama-4-maverick (مرده 2026-03-09)، llama-3.2-vision (مرده 2025-04-14)، qwen3.6-27b (مرده 2026-09-14) رو حذف کردم!
+        for model in ["qwen/qwen3.8-27b", "qwen/qwen3.6-27b"]:
             try:
                 r = _rq.post("https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}, json={"model": model, "max_tokens": 1000, "messages": [{"role": "user", "content": [{"type": "text", "text": "This is a screenshot of a VPN / proxy app. What app is it? Is it Connected or Disconnected? List all visible buttons, menus, fields and settings, and transcribe all visible text."}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}]}, timeout=50)
                 if r.status_code == 200:
                     txt = (r.json().get("choices", [{}])[0].get("message", {}).get("content", "") or "").strip()
                     if txt: return txt, ""
-                    last_err = model + ": empty reply"
+                    last_err += model + ": empty reply; "
                 else:
-                    last_err = model + ": HTTP " + str(r.status_code) + " " + r.text[:200]
+                    last_err += model + ": HTTP " + str(r.status_code) + " " + r.text[:200] + "; "
             except Exception as e3:
-                last_err = model + ": " + str(e3)[:200]
+                last_err += model + ": " + str(e3)[:200] + "; "
         print(f"Vision all models failed: {last_err}")
         return "", last_err
     except Exception as e:
