@@ -812,8 +812,208 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
     await update.message.reply_text("سلام شاهرخ! 🤖🧠\nحافظه فعاله!\nحالا ویس هم میفهمم! 🎤\nموزیک رو با موتور Spotify پیدا میکنم! 🎵\nکافیه بگی: آهنگ + اسم آهنگ\n\n📷 جدید: QR هم می‌خونم!\nعکس QR جیمیل رو بفرست تا کد تایید دو مرحله‌ای رو بدم!")
 
+
+def parse_tor_bridges(text):
+    # پیدا کردن خط‌های obfs4 / obfs3 / snowflake / meek / webtunnel توی متن
+    bridges = []
+    # obfs4 می‌تونه چند خطی باشه: cert=... ممکنه توی خط بعدی باشه (تلگرام می‌شکنه)
+    flat = re.sub(r'\s+', ' ', text or '')
+    # الگوی کامل obfs4: obfs4 IP:PORT FINGERPRINT cert=... iat-mode=...
+    pat = re.compile(r'obfs4\s+([0-9]{1,3}(?:\.[0-9]{1,3}){3}:\d{1,5})\s+([0-9A-Fa-f]{40})\s+cert=([A-Za-z0-9+/=]+)(?:\s+iat-mode=(\d))?')
+    for m in pat.finditer(flat):
+        ipport, fp, cert, iat = m.group(1), m.group(2).upper(), m.group(3), m.group(4) or '?'
+        ip = ipport.split(':')[0]
+        ok_ip = all(0 <= int(x) <= 255 for x in ip.split('.'))
+        bridges.append({"type": "obfs4", "addr": ipport, "fp": fp, "cert": cert, "iat": iat, "valid": ok_ip and len(cert) >= 20})
+    # snowflake / webtunnel / meek ساده
+    for kw in ["snowflake", "webtunnel", "meek", "obfs3"]:
+        if kw in (text or '').lower():
+            for m in re.finditer(kw + r'\s+[^\n]{5,200}', text or '', re.I):
+                bridges.append({"type": kw, "addr": m.group(0).strip()[:200], "fp": "", "cert": "", "iat": "", "valid": True})
+    return bridges
+
+def analyze_tor_bridges(text):
+    bridges = parse_tor_bridges(text)
+    if not bridges:
+        return None
+    # تکراری‌ها
+    seen = set(); uniq = []
+    for b in bridges:
+        key = (b.get("addr"), b.get("fp"))
+        if key not in seen:
+            seen.add(key); uniq.append(b)
+    valid = [b for b in uniq if b.get("valid")]
+    invalid = [b for b in uniq if not b.get("valid")]
+    iat0 = sum(1 for b in uniq if b.get("iat") == "0")
+    iat1 = sum(1 for b in uniq if b.get("iat") == "1")
+    iat2 = sum(1 for b in uniq if b.get("iat") == "2")
+    ips = [b["addr"].split(":")[0] for b in uniq if b.get("addr")]
+    out = []
+    out.append(f"🌉 تحلیل پل‌های تور (obfs4) - {len(uniq)} پل پیدا کردم!")
+    out.append(f"\n✅ سالم (فرمت درست): {len(valid)} تا")
+    if invalid:
+        out.append(f"❌ خراب / ناقص: {len(invalid)} تا - اینا رو ذخیره نکن!")
+    out.append(f"\n📊 iat-mode (نحوه مخفی‌سازی ترافیک):")
+    out.append(f"• iat-mode=0: {iat0} تا (سریع‌تر، مخفی‌سازی کمتر)")
+    out.append(f"• iat-mode=1: {iat1} تا (تعادل سرعت و مخفی‌سازی)")
+    out.append(f"• iat-mode=2: {iat2} تا (بیشترین مخفی‌سازی، کندتر)")
+    out.append(f"\n🌍 IP های متفاوت: {len(set(ips))} تا")
+    if len(set(ips)) < len(uniq):
+        out.append("⚠️ چند پل روی یه IP هستن - اگه اون IP فیلتر بشه، همه‌شون می‌پرن!")
+    out.append("\n📋 خلاصه هر پل:")
+    for i, b in enumerate(uniq, 1):
+        mark = "✅" if b.get("valid") else "❌"
+        out.append(f"{mark} {i}. {b.get('addr')} | iat={b.get('iat')} | fp={b.get('fp','')[:8]}...")
+    out.append("\n💡 نظر من:")
+    if len(valid) >= 3:
+        out.append("• این لیست به درد ذخیره کردن می‌خوره! حداقل ۳ تا پل سالم داری.")
+        out.append("• همه رو یه جا نذار - ۳ تا رو توی Tor Browser بذار، بقیه رو برای بعد نگه دار (پشتیبان).")
+        out.append("• اگه یه پل وصل نشد، یعنی از کار افتاده یا فیلتر شده - پاکش کن و بعدی رو امتحان کن.")
+    elif len(valid) >= 1:
+        out.append("• فقط ۱-۲ تا پل سالم داری - ذخیره کن ولی کافی نیست، چند تا پل دیگه هم بگیر.")
+    else:
+        out.append("• هیچ پل سالمی پیدا نکردم - این لیست رو ذخیره نکن، یه لیست جدید بگیر.")
+    out.append("\n⚙️ نحوه استفاده (کلی): توی Tor Browser برو به Settings > Connection > Bridges > گزینه 'Provide a bridge' رو بزن و این خط‌ها رو همون‌طوری که هستن، کامل کپی کن (با cert و iat-mode). هر خط = یه پل.")
+    out.append("\n⚠️ نکته امنیتی: پل‌ها رو برای کسی نفرست! پل خصوصی‌تر = دیرتر فیلتر میشه. و هیچ‌وقت پل رو با اطلاعات شخصیت قاطی نکن.")
+    out.append("\n🔁 می‌خوای دوباره تست کنم؟ فقط پل‌های جدید رو بفرست + بنویس: 'تحلیل پل'")
+    return "\n".join(out)
+
+
+# ============ متخصص VPN / پروکسی ============
+VPN_EXPERT_PROMPT = """تو متخصص فیلترشکن و پروکسی هستی. کار تو:
+1. از روی متن عکس (OCR) یا کانفیگ، بگو این چه برنامه‌ایه (V2rayNG, NekoBox, Hiddify, Streisand, Tor Browser, WireGuard, OpenVPN, ...)
+2. ساختار داخلیش رو توضیح بده: هر دکمه / فیلد چیه و چیکار می‌کنه
+3. قدم به قدم راهنمایی کن که کجا چی رو بزنه تا وصل بشه
+4. اگه کانفیگ خرابه، بگو کجاش خرابه
+5. هیچ‌وقت رمز / کلید خصوصی کاربر رو برای کسی نفرست، فقط تحلیل کن.
+جواب رو به فارسی ساده، قدم به قدم، با شماره بده. اگه مطمئن نیستی، بگو 'مطمئن نیستم' و حدس نزن."""
+def _b64url_decode(s):
+    import base64 as _b
+    s = (s or '').strip().replace('-', '+').replace('_', '/')
+    s += '=' * (-len(s) % 4)
+    try: return _b.b64decode(s).decode('utf-8', errors='ignore')
+    except Exception: return ''
+
+def parse_vpn_configs(text):
+    out = []
+    t = text or ''
+    # VLESS
+    for m in re.finditer(r'vless://([^@\s#]+)@([^:\s#]+):(\d+)([^\s#]*)(?:#([^\s]*))?', t):
+        q = {}
+        try:
+            import urllib.parse as _up
+            q = dict(_up.parse_qsl(m.group(4).lstrip('?')))
+        except Exception: pass
+        out.append({"proto": "VLESS", "name": __import__("urllib.parse", fromlist=["unquote"]).unquote(m.group(5) or ''), "addr": m.group(2), "port": m.group(3), "uuid": m.group(1), "transport": q.get('type','tcp'), "tls": q.get('security','none'), "sni": q.get('sni',''), "host": q.get('host',''), "path": q.get('path',''), "flow": q.get('flow',''), "raw": m.group(0)[:300]})
+    # VMess
+    for m in re.finditer(r'vmess://([A-Za-z0-9+/=]+)', t):
+        try:
+            import json as _j
+            d = _j.loads(_b64url_decode(m.group(1)))
+            out.append({"proto": "VMess", "name": d.get('ps',''), "addr": d.get('add',''), "port": str(d.get('port','')), "uuid": d.get('id',''), "transport": d.get('net','tcp'), "tls": d.get('tls','none'), "sni": d.get('sni',''), "host": d.get('host',''), "path": d.get('path',''), "flow": '', "raw": m.group(0)[:300]})
+        except Exception: pass
+    # Trojan
+    for m in re.finditer(r'trojan://([^@\s#]+)@([^:\s#]+):(\d+)([^\s#]*)(?:#([^\s]*))?', t):
+        q = {}
+        try:
+            import urllib.parse as _up
+            q = dict(_up.parse_qsl(m.group(4).lstrip('?')))
+        except Exception: pass
+        out.append({"proto": "Trojan", "name": m.group(5) or '', "addr": m.group(2), "port": m.group(3), "uuid": '***password***', "transport": q.get('type','tcp'), "tls": 'tls', "sni": q.get('sni',''), "host": q.get('host',''), "path": q.get('path',''), "flow": '', "raw": m.group(0)[:200]})
+    # Shadowsocks
+    for m in re.finditer(r'(?<![A-Za-z])ss://([^\s#]+)(?:#([^\s]*))?', t):
+        dec = _b64url_decode(m.group(1))
+        addr = ''
+        if '@' in dec: addr = dec.split('@')[-1]
+        out.append({"proto": "Shadowsocks", "name": m.group(2) or '', "addr": addr.split(':')[0] if ':' in addr else addr, "port": addr.split(':')[1] if ':' in addr else '', "uuid": '', "transport": 'tcp', "tls": '-', "sni": '', "host": '', "path": '', "flow": '', "raw": m.group(0)[:200]})
+    # Hysteria2 / TUIC / WireGuard / SOCKS / HTTP
+    for proto, pat in [("Hysteria2", r'hysteria2://([^\s#]+)'), ("TUIC", r'tuic://([^\s#]+)'), ("WireGuard", r'wireguard://([^\s#]+)'), ("SOCKS", r'socks5?://([^\s#]+)'), ("HTTP Proxy", r'http://([^\s#]+:\d+)')]:
+        for m in re.finditer(pat, t):
+            if proto == "HTTP Proxy" and 'api.qrserver' in m.group(0): continue
+            out.append({"proto": proto, "name": '', "addr": m.group(1).split(':')[0][:80], "port": '', "uuid": '', "transport": '', "tls": '', "sni": '', "host": '', "path": '', "flow": '', "raw": m.group(0)[:200]})
+    return out
+
+def analyze_vpn_configs(text):
+    cfgs = parse_vpn_configs(text)
+    bridges = parse_tor_bridges(text) if 'obfs4' in (text or '').lower() else []
+    if not cfgs and not bridges:
+        return None
+    lines = [f"🔐 تحلیل کانفیگ VPN / پروکسی - {len(cfgs)} کانفیگ + {len(bridges)} پل تور پیدا کردم!"]
+    for i, c in enumerate(cfgs, 1):
+        lines.append(f"\n--- کانفیگ {i} ---")
+        lines.append(f"📡 پروتکل: {c['proto']}")
+        if c.get('name'): lines.append(f"🏷️ اسم: {c['name']}")
+        lines.append(f"🌐 سرور: {c.get('addr')} : {c.get('port')}")
+        if c.get('transport'): lines.append(f"🚚 انتقال (Transport): {c['transport']}")
+        if c.get('tls'): lines.append(f"🔒 امنیت (TLS): {c['tls']}")
+        if c.get('sni'): lines.append(f"🎯 SNI: {c['sni']}")
+        if c.get('host'): lines.append(f"🏠 Host: {c['host']}")
+        if c.get('path'): lines.append(f"📁 Path: {c['path']}")
+        if c.get('flow'): lines.append(f"🌊 Flow: {c['flow']}")
+        # هشدارهای ساده
+        if c['proto'] == 'VLESS' and c.get('tls') in ('none',''):
+            lines.append("⚠️ هشدار: این VLESS بدون TLS هست - ترافیکت رمزنگاری قوی نداره!")
+        if not c.get('addr') or not c.get('port'):
+            lines.append("❌ این کانفیگ ناقصه - آدرس یا پورت نداره!")
+        else:
+            lines.append("✅ فرمت کانفیگ درسته!")
+    if bridges:
+        lines.append(f"\n🌉 {len(bridges)} پل تور هم توی متن بود - برای تحلیل کامل پل‌ها بنویس: تحلیل پل")
+    lines.append("\n📥 نحوه وارد کردن (کلی):")
+    lines.append("• V2rayNG / NekoBox / Hiddify: دکمه + > Import from Clipboard > کانفیگ رو کپی کن و Paste کن")
+    lines.append("• Tor Browser: Settings > Connection > Bridges > Provide a bridge")
+    lines.append("• WireGuard: دکمه + > Scan QR / Import from file")
+    lines.append("\n💡 می‌خوای قدم به قدم راهنماییت کنم؟ عکس از صفحه برنامه بفرست + بنویس: 'این برنامه چیه؟ چیکار کنم؟'")
+    return "\n".join(lines)
+
+def ocr_image_bytes(img_bytes):
+    # خوندن متن عکس با RapidOCR (برای اسکرین‌شات فیلترشکن)
+    try:
+        import io as _io
+        from PIL import Image as _PIL
+        from rapidocr_onnxruntime import RapidOCR as _ROCR
+        img = _PIL.open(_io.BytesIO(img_bytes))
+        if img.mode != 'RGB': img = img.convert('RGB')
+        # کوچیک کن تا سریع‌تر بشه
+        w, h = img.size
+        if max(w, h) > 1600:
+            r = 1600 / max(w, h)
+            img = img.resize((int(w*r), int(h*r)))
+        buf = _io.BytesIO(); img.save(buf, format='JPEG', quality=85)
+        engine = RapidOCR()
+        result, _ = engine(buf.getvalue())
+        if not result: return ''
+        texts = []
+        for item in result:
+            try: texts.append(item[1])
+            except Exception: pass
+        return '\n'.join(texts)
+    except Exception as e:
+        print(f"OCR error: {e}")
+        return ''
 async def process_text(text, update, context):
     try:
+        # کانفیگ VPN رو اول از همه چک کن! (چون IP و عدد دارن و نباید با قیمت ارز قاطی بشن!)
+        if any(k in (text or '').lower() for k in ['vless://', 'vmess://', 'trojan://', 'ss://', 'hysteria2://', 'tuic://', 'wireguard://', 'socks5://', 'socks://']):
+            vpn_res = analyze_vpn_configs(text)
+            if vpn_res:
+                await update.message.reply_text("دارم کانفیگ رو تحلیل می‌کنم... 🔐🔍")
+                await send_long(update.message, vpn_res, reply_markup=get_keyboard())
+                # اگه سوال هم پرسیده بود، با هوش مصنوعی هم جواب بده
+                if any(k in text for k in ['؟', '?', 'چطور', 'چگونه', 'چیه', 'چیست', 'نصب', 'تنظیم', 'راهنما', 'توضیح']):
+                    try:
+                        msgs = [{"role": "system", "content": VPN_EXPERT_PROMPT}, {"role": "user", "content": f"این کانفیگ رو تحلیل کردم:\n{vpn_res}\n\nسوال کاربر: {text}\nقدم به قدم راهنماییش کن."}]
+                        resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=msgs)
+                        await send_long(update.message, resp.choices[0].message.content, reply_markup=get_keyboard())
+                    except Exception as e: print(f"VPN AI error: {e}")
+                return
+        # پل‌های تور رو اول از همه چک کن! چون IP و عدد دارن و نباید با قیمت ارز / تبدیل تومان قاطی بشن!
+        if 'obfs4' in (text or '').lower() or 'snowflake' in (text or '').lower() or 'webtunnel' in (text or '').lower():
+            bridge_res = analyze_tor_bridges(text)
+            if bridge_res:
+                await update.message.reply_text("دارم پل‌ها رو تحلیل می‌کنم... 🌉🔍")
+                await send_long(update.message, bridge_res, reply_markup=get_keyboard())
+                return
         urls = re.findall(r'https?://[^\s]+', text)
         extra = ""
         is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
@@ -904,7 +1104,7 @@ async def process_text(text, update, context):
             if conv2:
                 await send_long(update.message, conv2, reply_markup=get_keyboard())
                 return
-        # ارز زنده: اول چک کن! چون "تومان به دلار" هم تومان داره و نباید بره توی مبدل تومان<->ریال!
+        # ارز زنده: اول چک کن! (اگه پل تور باشه، اصلا اینجا نمی‌رسیم - بالا برگشته!)\n        if "obfs4" in text.lower():\n            pass\n        # ارز زنده: اول چک کن! چون "تومان به دلار" هم تومان داره و نباید بره توی مبدل تومان<->ریال!
         fx_res = fx_convert_text(text)
         if fx_res:
             await send_long(update.message, fx_res, reply_markup=get_keyboard())
@@ -1085,7 +1285,32 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         results = decode_qr_from_bytes(img_bytes)
         if not results:
-            await update.message.reply_text("❌ توی این عکس QR پیدا نکردم!\n\n💡 نکته‌ها:\n• عکس رو از نزدیک‌تر و بدون برش بفرست\n• نور صفحه رو زیاد کن\n• اگه عکس تاره، دوباره اسکرین‌شات بگیر و بفرست\n• یا عکس رو به صورت فایل (File) بفرست تا فشرده نشه!")
+            # QR نبود؟ شاید اسکرین‌شات فیلترشکنه! متن عکس رو بخون و تحلیل کن!
+            await update.message.reply_text("QR پیدا نکردم! دارم متن عکس رو می‌خونم (OCR)... 📝🔍")
+            ocr_text = ocr_image_bytes(img_bytes)
+            if ocr_text:
+                # اگه توی عکس کانفیگ / پل تور بود، تحلیل کن
+                if any(k in ocr_text.lower() for k in ['vless', 'vmess', 'trojan', 'obfs4', 'shadowsocks', 'hysteria', 'wireguard', 'socks', 'proxy', 'فیلترشکن', 'v2ray', 'nekobox', 'hiddify']):
+                    vpn2 = analyze_vpn_configs(ocr_text)
+                    if vpn2:
+                        await send_long(update.message, vpn2, reply_markup=get_keyboard())
+                        return
+                    # پل تور توی عکس؟
+                    br = analyze_tor_bridges(ocr_text)
+                    if br:
+                        await send_long(update.message, br, reply_markup=get_keyboard())
+                        return
+                # وگرنه با هوش مصنوعی، ساختار برنامه رو توضیح بده
+                caption = (update.message.caption or '')
+                try:
+                    msgs = [{"role": "system", "content": VPN_EXPERT_PROMPT}, {"role": "user", "content": f"متن خونده‌شده از عکس (OCR):\n{ocr_text[:3000]}\n\nتوضیح کاربر (کپشن عکس): {caption}\n\nاین عکس از چه برنامه فیلترشکن / پروکسی‌ایه؟ ساختار داخلیش چیه؟ قدم به قدم بگو کجا چی رو بزنه تا وصل بشه. اگه مطمئن نیستی بگو مطمئن نیستم."}]
+                    resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=msgs)
+                    await send_long(update.message, f"📱 تحلیل عکس:\n\n📝 متنی که از عکس خوندم:\n{ocr_text[:800]}\n\n---\n\n{resp.choices[0].message.content}", reply_markup=get_keyboard())
+                    return
+                except Exception as e:
+                    await update.message.reply_text(f"📝 متنی که از عکس خوندم:\n{ocr_text[:1000]}\n\n(تحلیل هوش مصنوعی خطا خورد: {e})")
+                    return
+            await update.message.reply_text("❌ توی این عکس نه QR پیدا کردم نه متنی خوندم!\n\n💡 نکته‌ها:\n• عکس رو از نزدیک‌تر و بدون برش بفرست\n• نور صفحه رو زیاد کن\n• اگه عکس تاره، دوباره اسکرین‌شات بگیر و بفرست\n• یا عکس رو به صورت فایل (File) بفرست تا فشرده نشه!\n• اگه عکس فیلترشکنه، با کپشن بنویس: 'این برنامه چیه؟ چیکار کنم؟'")
             return
         for d in results:
             await send_long(update.message, format_qr_result(d), reply_markup=get_keyboard())
