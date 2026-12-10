@@ -973,52 +973,74 @@ def ocr_image_bytes(img_bytes):
         from rapidocr_onnxruntime import RapidOCR as _ROCR
         img = _PIL.open(_io.BytesIO(img_bytes))
         if img.mode != 'RGB': img = img.convert('RGB')
-        w, h = img.size
-        if max(w, h) < 1200:
-            r = 1600 / max(w, h)
-            img = img.resize((int(w*r), int(h*r)), _PIL.LANCZOS)
-        elif max(w, h) > 2200:
-            r = 2200 / max(w, h)
-            img = img.resize((int(w*r), int(h*r)))
-        arr = _np.array(img)
         engine = RapidOCR()
-        result, _ = engine(arr)
-        if not result: return ''
-        texts = []
-        for item in result:
+        variants = []
+        variants.append(img)
+        w, h = img.size
+        if max(w, h) < 1600:
+            r = 1600 / max(w, h)
+            variants.append(img.resize((int(w*r), int(h*r)), _PIL.LANCZOS))
+        try:
+            import cv2 as _cv
+            gray = _cv.cvtColor(_np.array(img), _cv.COLOR_RGB2GRAY)
+            _, th = _cv.threshold(gray, 0, 255, _cv.THRESH_BINARY + _cv.THRESH_OTSU)
+            variants.append(_PIL.fromarray(th))
+            variants.append(_PIL.fromarray(gray))
+        except Exception: pass
+        for v in variants:
             try:
-                if len(item) >= 2 and item[1]: texts.append(str(item[1]))
-            except Exception: pass
-        return chr(10).join(texts)
+                result, _ = engine(_np.array(v))
+                if not result: continue
+                texts = []
+                for item in result:
+                    try:
+                        if len(item) >= 2 and item[1]: texts.append(str(item[1]))
+                    except Exception: pass
+                joined = chr(10).join(texts)
+                if len(joined.strip()) >= 10: return joined
+            except Exception as e2:
+                print(f"OCR variant error: {e2}")
+                continue
+        return ''
     except Exception as e:
         print(f"OCR error: {e}")
         return ''
 
 def vision_describe_image(img_bytes):
+    # returns (text, error) - error خالی یعنی موفق
     try:
         import base64 as _b, requests as _rq
         key = os.getenv("GROQ_API_KEY")
-        if not key: return ''
+        if not key: return '', 'NO_GROQ_KEY'
         try:
             import io as _io
             from PIL import Image as _PIL
             im = _PIL.open(_io.BytesIO(img_bytes))
             if im.mode != 'RGB': im = im.convert('RGB')
             w, h = im.size
-            if max(w, h) > 1200:
-                r = 1200 / max(w, h); im = im.resize((int(w*r), int(h*r)))
-            buf = _io.BytesIO(); im.save(buf, format='JPEG', quality=80)
+            if max(w, h) > 1000:
+                r = 1000 / max(w, h); im = im.resize((int(w*r), int(h*r)))
+            buf = _io.BytesIO(); im.save(buf, format='JPEG', quality=75)
             b64 = _b.b64encode(buf.getvalue()).decode()
-        except Exception:
+        except Exception as e2:
             b64 = _b.b64encode(img_bytes).decode()
-        r = _rq.post("https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}, json={"model": "meta-llama/llama-4-scout-17b-16e-instruct", "max_tokens": 1200, "messages": [{"role": "user", "content": [{"type": "text", "text": "This is a screenshot of a VPN / proxy app. What app is it? Is it Connected or Disconnected? List all visible buttons, menus, fields and settings, and transcribe all visible text."}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}]}, timeout=60)
-        if r.status_code != 200:
-            print(f"Vision error: {r.status_code}")
-            return ''
-        return (r.json().get("choices", [{}])[0].get("message", {}).get("content", "") or "").strip()
+        last_err = ""
+        for model in ["meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct", "llama-3.2-90b-vision-preview"]:
+            try:
+                r = _rq.post("https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}, json={"model": model, "max_tokens": 1000, "messages": [{"role": "user", "content": [{"type": "text", "text": "This is a screenshot of a VPN / proxy app. What app is it? Is it Connected or Disconnected? List all visible buttons, menus, fields and settings, and transcribe all visible text."}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}]}, timeout=50)
+                if r.status_code == 200:
+                    txt = (r.json().get("choices", [{}])[0].get("message", {}).get("content", "") or "").strip()
+                    if txt: return txt, ""
+                    last_err = model + ": empty reply"
+                else:
+                    last_err = model + ": HTTP " + str(r.status_code) + " " + r.text[:200]
+            except Exception as e3:
+                last_err = model + ": " + str(e3)[:200]
+        print(f"Vision all models failed: {last_err}")
+        return "", last_err
     except Exception as e:
         print(f"Vision error: {e}")
-        return ''
+        return "", str(e)[:200]
 
 APP_KNOWLEDGE = {
     "usque": "Usque - VPN desktop client (Windows/Mac) based on sing-box. Supports VLESS, VMess, Trojan, Hysteria2, TUIC, Shadowsocks, WireGuard, WARP. Left menu: Home (main + Connect button), Profiles (configs/subscriptions), Proxy (outbound selection / Chain proxy), Settings. Home: big Connect button = connect/disconnect. Right side: TUN (capture traffic from all apps), System proxy (for browsers), Chain proxy (e.g. WARP via WireGuard), Local proxies: HTTP on 127.0.0.1:8080 and SOCKS5 on 127.0.0.1:1080. If Disconnected: go to Profiles, pick a config, back to Home, press Connect.",
@@ -1332,11 +1354,17 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not results:
             # QR نبود؟ شاید اسکرین‌شات فیلترشکنه! متن عکس رو بخون و تحلیل کن!
             await update.message.reply_text("QR پیدا نکردم! دارم متن عکس رو می‌خونم (OCR)... 📝🔍")
-            ocr_text = ocr_image_bytes(img_bytes)
+            _vision_err = ""
+            _cap = (update.message.caption or "")
+            _know0 = app_knowledge_for(_cap)
+            if _know0:
+                await send_long(update.message, "📱 این برنامه رو از روی کپشنت شناختم!" + chr(10) + chr(10) + _know0 + chr(10) + chr(10) + "💡 اگه می‌خوای دقیق‌تر بگم کجا چی رو بزنی، بگو: وضعیتش چیه؟ (متصل / قطع) و چی می‌خوای انجام بدی؟", reply_markup=get_keyboard())
+                # بازم ادامه بده تا OCR / بینایی هم امتحان بشه - اگه چیزی خوند، کامل‌تر می‌گم
             if not ocr_text or len(ocr_text.strip()) < 20:
                 await update.message.reply_text("OCR چیزی نخوند! دارم خود عکس رو با هوش بینایی می‌بینم...")
-                _vis = vision_describe_image(img_bytes)
+                _vis, _verr = vision_describe_image(img_bytes)
                 if _vis: ocr_text = _vis
+                else: _vision_err = _verr
             if ocr_text:
                 # اگه توی عکس کانفیگ / پل تور بود، تحلیل کن
                 if any(k in ocr_text.lower() for k in ['vless', 'vmess', 'trojan', 'obfs4', 'shadowsocks', 'hysteria', 'wireguard', 'socks', 'proxy', 'فیلترشکن', 'v2ray', 'nekobox', 'hiddify']):
@@ -1362,7 +1390,7 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 except Exception as e:
                     await update.message.reply_text(f"📝 متنی که از عکس خوندم:\n{ocr_text[:1000]}\n\n(تحلیل هوش مصنوعی خطا خورد: {e})")
                     return
-            await update.message.reply_text("❌ توی این عکس نه QR پیدا کردم نه متنی خوندم!\n\n💡 نکته‌ها:\n• عکس رو از نزدیک‌تر و بدون برش بفرست\n• نور صفحه رو زیاد کن\n• اگه عکس تاره، دوباره اسکرین‌شات بگیر و بفرست\n• یا عکس رو به صورت فایل (File) بفرست تا فشرده نشه!\n• اگه عکس فیلترشکنه، با کپشن بنویس: 'این برنامه چیه؟ چیکار کنم؟'")
+            await update.message.reply_text("❌ نتونستم متن عکس رو بخونم!" + chr(10) + chr(10) + "علتش: OCR چیزی پیدا نکرد و هوش بینایی هم خطا داد: " + (_vision_err or "نامشخص")[:300] + chr(10) + chr(10) + "💡 ولی ناامید نشو! این کارا رو بکن:" + chr(10) + "1. عکس رو به صورت File (فایل) بفرست، نه Photo - تا فشرده نشه!" + chr(10) + "2. با کپشن بنویس اسم برنامه رو، مثلا: Usque - این چیه؟ چیکار کنم؟" + chr(10) + "3. یا بگو: Usque هست، وضعیتش Disconnected هست - قدم به قدم بگو چیکار کنم؟" + chr(10) + chr(10) + "اگه اسم برنامه رو بگی، بدون خوندن عکس هم راهنماییت می‌کنم!")
             return
         for d in results:
             await send_long(update.message, format_qr_result(d), reply_markup=get_keyboard())
