@@ -1579,6 +1579,57 @@ def github_latest_release(repo):
     except Exception as e:
         print(f"github release error {repo}: {e}")
         return None
+def vpn_pick_asset(rel):
+    if not rel: return None
+    cands = [a for a in rel.get("assets", []) if a.get("size",0) > 0 and a.get("size",0) <= 2048*1024*1024]
+    if not cands: return None
+    def _score(a):
+        n = a["name"].lower()
+        for i, e in enumerate([".exe", ".apk", ".msi", ".dmg", ".zip", ".tar.gz", ".pkg"]):
+            if n.endswith(e): return (i, a["size"])
+        return (99, a["size"])
+    cands.sort(key=_score)
+    return cands[0]
+async def vpn_send_file(bot, chat_id, rel, item_name):
+    # نسخه استاد: استریم - فایل 2 گیگ رو هم تیکه تیکه می‌فرسته، بدون اینکه کل فایل توی حافظه / دیسک بمونه!
+    try:
+        asset = vpn_pick_asset(rel)
+        if not asset: return False
+        import requests as _rq, os as _os, math as _m
+        size = asset["size"]; name = asset["name"]
+        # قانون استاد: حداقل 20 تیکه! ولی هر تیکه نباید از 44 مگ بیشتر بشه (تلگرام قبول نمی‌کنه!)
+        # 2 گیگ / 20 = 100 مگ -> تلگرام رد می‌کنه! پس برای 2 گیگ، 46 تیکه 44 مگی میشه!
+        import math as _mm
+        CH = min(44*1024*1024, max(1, _mm.ceil(size / 20))) if size > 44*1024*1024 else size
+        nparts = _m.ceil(size / CH)
+        await bot.send_message(chat_id=chat_id, text="📥 فایل " + name + " - " + str(round(size/1024/1024,1)) + " MB" + chr(10) + ("✅ زیر 45 مگ - یه تیکه می‌فرستم!" if size <= 44*1024*1024 else "✂️ بزرگه (" + str(round(size/1024/1024,1)) + " MB) - تیکه‌اش می‌کنم به " + str(nparts) + " تیکه (حداقل 20 تیکه، هر تیکه " + str(round(CH/1024/1024,1)) + " مگ)! صبر کن...") + chr(10) + "🔗 لینک: " + asset["url"])
+        r = _rq.get(asset["url"], headers={"User-Agent": "Shahrokh-VPN-Watcher"}, timeout=600, stream=True)
+        if r.status_code != 200: return False
+        part_no = 1; buf = bytearray(); sent = 0
+        async def _flush(is_last=False):
+            nonlocal buf, part_no, sent
+            if not buf: return
+            ptmp = "/tmp/vpn_part_" + str(part_no) + ".bin"
+            with open(ptmp, "wb") as pf: pf.write(bytes(buf))
+            fname = name if (nparts == 1) else (name + ".part" + str(part_no) + "_of_" + str(nparts))
+            cap = "📦 " + item_name + " - " + name + chr(10) + ("تیکه " + str(part_no) + " از " + str(nparts) + chr(10) + "بعد از دانلود همه تیکه‌ها:" + chr(10) + "ویندوز: copy /b " + name + ".part* " + name + chr(10) + "لینوکس/مک: cat " + name + ".part* > " + name if nparts > 1 else "") + chr(10) + "🔗 " + asset["url"] + chr(10) + "⚠️ قبل از نصب با VirusTotal چک کن!"
+            with open(ptmp, "rb") as pf: await bot.send_document(chat_id=chat_id, document=pf, filename=fname, caption=cap)
+            try: _os.remove(ptmp)
+            except Exception: pass
+            sent += len(buf); buf = bytearray(); part_no += 1
+            await asyncio.sleep(1)
+        for chunk in r.iter_content(chunk_size=1024*1024):
+            if not chunk: continue
+            buf.extend(chunk)
+            if len(buf) >= CH: await _flush()
+        await _flush(is_last=True)
+        return True
+    except Exception as e:
+        print(f"vpn_send_file error: {e}")
+        try: await bot.send_message(chat_id=chat_id, text="⚠️ ارسال فایل نصفه موند! (سرعت پایین / قطع شد) - از لینک مستقیم دانلود کن: " + (asset["url"] if "asset" in dir() else ""))
+        except Exception: pass
+        return False
+
 def github_search_new_vpn():
     try:
         import requests as _rq, datetime as _dt
@@ -1614,13 +1665,14 @@ async def vpn_check_one(update_or_bot, item, seen, silent=False):
     txt += chr(10) + "🔗 صفحه ریلیز: " + rel["html_url"] + chr(10)
     small = [a for a in rel["assets"] if a["size"] > 0 and a["size"] < 45*1024*1024 and any(a["name"].lower().endswith(e) for e in [".exe",".apk",".zip",".msi",".dmg",".tar.gz"])]
     if small:
-        txt += chr(10) + "📦 فایل‌ها (زیر 45 مگ - مستقیم):" + chr(10)
+        txt += chr(10) + "📦 فایل + لینک: فایل رو جدا می‌فرستم + لینکش اینجاست:" + chr(10)
         for a in small[:4]: txt += "• " + a["name"] + " (" + str(round(a["size"]/1024/1024,1)) + " MB)" + chr(10) + "  " + a["url"] + chr(10)
     else:
         txt += chr(10) + "📦 فایل: بالای 45 مگ یا فقط سورس - از لینک ریلیز دانلود کن (بعد با VirusTotal چک کن!)" + chr(10)
     txt += chr(10) + "⚠️ قبل از نصب، فایل رو با VirusTotal چک کن!"
+    vpn_check_one.last_rel = rel
     return txt
-async def vpn_check_all(context_or_bot, send_fn, silent_first=False):
+async def vpn_check_all(context_or_bot, send_fn, silent_first=False, bot=None, chat_id=None):
     seen = vpn_load_json(VPN_WATCH_FILE, {})
     lst = vpn_get_list()
     sent = 0
@@ -1630,6 +1682,9 @@ async def vpn_check_all(context_or_bot, send_fn, silent_first=False):
             if txt:
                 await send_fn(txt)
                 sent += 1
+                if bot is not None and chat_id is not None:
+                    try: await vpn_send_file(bot, chat_id, getattr(vpn_check_one, "last_rel", None), item.get("name",""))
+                    except Exception as _e: print(f"send file in check_all: {_e}")
                 await asyncio.sleep(1)
         except Exception as e: print(f"vpn check {item.get(chr(39)+chr(39)+chr(39)) if False else item.get(chr(39)+chr(110)+chr(97)+chr(109)+chr(101)+chr(39)) if False else item.get(chr(110)+chr(97)+chr(109)+chr(101))}: {e}")
         await asyncio.sleep(0.5)
@@ -1641,7 +1696,7 @@ async def vpn_watcher_loop(app):
         try:
             async def _send(txt):
                 await app.bot.send_message(chat_id=ALLOWED_USER_ID, text=txt)
-            await vpn_check_all(None, _send, silent_first=first)
+            await vpn_check_all(None, _send, silent_first=first, bot=app.bot, chat_id=ALLOWED_USER_ID)
             first = False
             newbies = github_search_new_vpn()
             cur = vpn_get_list()
@@ -1681,7 +1736,10 @@ async def vpncheck_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         key = item["repo"].lower()
         if seen.get(key) == rel["tag"]: continue
         txt = await vpn_check_one(None, item, seen, silent=False)
-        if txt: await send_long(update.message, txt, reply_markup=get_keyboard()); sent += 1
+        if txt:
+            await send_long(update.message, txt, reply_markup=get_keyboard()); sent += 1
+            try: await vpn_send_file(context.bot, update.effective_chat.id, getattr(vpn_check_one, "last_rel", None), item.get("name",""))
+            except Exception as _e: print(f"send file in vpncheck: {_e}")
         await asyncio.sleep(0.5)
     if sent == 0: await update.message.reply_text("✅ همه به‌روزن! آپدیت جدیدی نیومده!")
     else: await update.message.reply_text(f"✅ {sent} تا آپدیت جدید پیدا شد و فرستادم!")
