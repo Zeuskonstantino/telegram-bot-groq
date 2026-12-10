@@ -1255,19 +1255,34 @@ def media_keyboard():
     ])
 
 def _get_cookiefile():
-    # راه 1: فایل cookies.txt کنار main.py (تو گیت‌هاب بذار) / راه 2: متغیر YT_COOKIES توی رندر
     try:
-        if os.getenv("YT_COOKIES"):
+        if os.getenv("YT_COOKIES") and len(os.getenv("YT_COOKIES")) > 100:
             p = "/tmp/cookies.txt"
             open(p,"w",encoding="utf-8").write(os.getenv("YT_COOKIES"))
             return p
-        for cand in ("cookies.txt","/tmp/cookies.txt","./cookies.txt"):
+        for cand in ("cookies.txt","./cookies.txt","/tmp/cookies.txt"):
             if os.path.exists(cand) and os.path.getsize(cand) > 100:
-                return cand
-    except: pass
+                try:
+                    _t = open(cand, encoding="utf-8", errors="ignore").read()
+                    if ("SID" in _t or "youtube" in _t.lower()):
+                        return cand
+                except:
+                    return cand
+        print("cookie: NOT FOUND!")
+    except Exception as e:
+        print(f"cookie check failed: {e}")
     return None
 
-
+def _cookie_status_text():
+    cf = _get_cookiefile()
+    if not cf:
+        return "KOOKI_NIST"
+    try:
+        sz = os.path.getsize(cf)
+        lines = len(open(cf, encoding="utf-8", errors="ignore").readlines())
+        return f"KOOKI_HAST: {cf} | {sz} bytes | {lines} lines"
+    except Exception as e:
+        return f"KOOKI_HAST: {cf}"
 
 def _try_piped(url: str, mode: str, outdir: str):
     # Piped: مثل Invidious ولی API ساده‌تر و معمولاً پایدارتر!
@@ -1588,6 +1603,16 @@ async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except: pass
     except Exception as e:
         await update.message.reply_text(f"خطا در ویس: {e}")
+
+
+async def cookie_status_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    cf = _get_cookiefile()
+    if not cf:
+        await update.message.reply_text("❌ کوکی پیدا نشد!\n\nیعنی هنوز فایل کوکی رو نفرستادی، یا رندر ری‌استارت شده و پاکش کرده!\n\n✅ راه ماندگار: فایل cookies.txt رو بذار توی گیت‌هاب کنار main.py!\n✅ راه سریع: همین الان فایل www.youtube.com_cookies.txt رو دوباره بفرست!", reply_markup=get_keyboard())
+    else:
+        sz = os.path.getsize(cf)
+        await update.message.reply_text(f"✅ کوکی هست!\n📁 فایل: {cf}\n📦 حجم: {sz} بایت\n\nحالا لینک یوتیوب رو بفرست!", reply_markup=get_keyboard())
 
 async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID:
@@ -2162,6 +2187,7 @@ async def vpninfo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 app = Application.builder().token(TOKEN).build()
 app.add_handler(CommandHandler("start", start))
+app.add_handler(CommandHandler("cookie", cookie_status_handler))
 app.add_handler(CommandHandler("vpnlist", vpnlist_cmd))
 app.add_handler(CommandHandler("vpncheck", vpncheck_cmd))
 app.add_handler(CommandHandler("vpnadd", vpnadd_cmd))
@@ -2170,7 +2196,7 @@ app.add_handler(CommandHandler("vpn", vpninfo_cmd))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 app.add_handler(MessageHandler(filters.VOICE, voice_handler))
 app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
-app.add_handler(MessageHandler(filters.Document.IMAGE, document_handler))
+app.add_handler(MessageHandler(filters.Document.ALL, document_handler))
 app.add_handler(MessageHandler(filters.VIDEO | filters.AUDIO | filters.VIDEO_NOTE | filters.Sticker.ALL, media_file_handler))
 app.add_handler(CallbackQueryHandler(button_click))
 
