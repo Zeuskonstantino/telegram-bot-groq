@@ -2280,4 +2280,12 @@ if __name__ == "__main__":
         print(f"Keep-alive server on PORT {_port}")
     except Exception as _e:
         print(f"keep-alive failed (ignore): {_e}")
-    app.run_polling()
+    # FIX 1522: Conflict = 2 bot instances polling with same token!
+    # Drop old pending updates + delete webhook so only this instance gets messages
+    try:
+        import asyncio as _aio
+        _aio.get_event_loop().run_until_complete(app.bot.delete_webhook(drop_pending_updates=True))
+        print("webhook deleted, pending dropped")
+    except Exception as _e:
+        print(f"delete_webhook ignore: {_e}")
+    app.run_polling(drop_pending_updates=True, allowed_updates=["message", "callback_query"])
