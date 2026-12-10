@@ -1596,15 +1596,47 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         doc = update.message.document
         if not doc: return
         fname = doc.file_name or "file"
-        # 🍪 اگه فایل cookies.txt بود، اسکن نکن! ذخیره‌اش کن برای یوتیوب!
-        if fname.lower() in ("cookies.txt","cookie.txt","youtube_cookies.txt"):
-            await update.message.reply_text("🍪 فایل کوکی رو گرفتم! دارم ذخیره‌اش می‌کنم برای یوتیوب...")
+        # 🍪 اگه فایل کوکی بود (با هر اسمی!)، اسکن نکن! ذخیره‌اش کن برای یوتیوب!
+        # اسم افزونه اینجوریه: www.youtube.com_cookies.txt یا www.youtube.com_cookies(1).json - پس باید "cookie" رو توی اسم چک کنیم، نه اسم دقیق!
+        _fl = fname.lower()
+        if "cookie" in _fl and (_fl.endswith(".txt") or _fl.endswith(".json")):
+            await update.message.reply_text(f"🍪 فایل کوکی رو گرفتم! ({fname}) دارم ذخیره‌اش می‌کنم برای یوتیوب...")
             file = await context.bot.get_file(doc.file_id)
-            await file.download_to_drive("cookies.txt")
-            try: await file.download_to_drive("/tmp/cookies.txt")
+            _tmp = "cookie_upload_tmp" + (".json" if _fl.endswith(".json") else ".txt")
+            await file.download_to_drive(_tmp)
+            # اگه JSON بود، تبدیلش کن به Netscape txt که yt-dlp بفهمه!
+            try:
+                _txt = open(_tmp, encoding="utf-8", errors="ignore").read()
+                if _fl.endswith(".json") or _txt.strip().startswith("[") or _txt.strip().startswith("{"):
+                    import json as _js
+                    try:
+                        _data = _js.loads(_txt)
+                        _cookies = _data if isinstance(_data, list) else _data.get("cookies", _data)
+                        _lines = ["# Netscape HTTP Cookie File", "# https://curl.haxx.se/rfc/cookie_spec.html", ""]
+                        for _c in _cookies:
+                            _dom = _c.get("domain",".youtube.com"); _flag = "TRUE" if _dom.startswith(".") else "FALSE"
+                            _path = _c.get("path","/"); _sec = "TRUE" if _c.get("secure") else "FALSE"
+                            _exp = int(_c.get("expirationDate", 0) or 0)
+                            _name = _c.get("name",""); _val = _c.get("value","")
+                            _lines.append(f"{_dom}\t{_flag}\t{_path}\t{_sec}\t{_exp}\t{_name}\t{_val}")
+                        open("cookies.txt","w",encoding="utf-8").write("\n".join(_lines))
+                    except Exception as _je:
+                        # اگه JSON خراب بود، همون فایل رو بذار!
+                        import shutil as _sh; _sh.copy(_tmp, "cookies.txt")
+                else:
+                    import shutil as _sh; _sh.copy(_tmp, "cookies.txt")
+            except Exception as _ce:
+                print(f"cookie convert failed: {_ce}")
+                import shutil as _sh
+                try: _sh.copy(_tmp, "cookies.txt")
+                except: pass
+            try:
+                import shutil as _sh; _sh.copy("cookies.txt","/tmp/cookies.txt")
+            except: pass
+            try: os.remove(_tmp)
             except: pass
             sz = os.path.getsize("cookies.txt") if os.path.exists("cookies.txt") else 0
-            await update.message.reply_text(f"✅ کوکی ذخیره شد! ({sz} بایت)\n\nحالا دوباره همون لینک یوتیوب رو بفرست و بزن MP3 320!\nاین بار باید دانلود بشه! 🎉", reply_markup=get_keyboard())
+            await update.message.reply_text(f"✅ کوکی ذخیره شد! ({fname} -> {sz} بایت)\n\nحالا دوباره همون لینک یوتیوب رو بفرست و بزن MP3 320!\nاین بار باید دانلود بشه! 🎉", reply_markup=get_keyboard())
             return
         await update.message.reply_text(f"📁 فایل {fname} رو گرفتم! دارم با VirusTotal اسکن میکنم... 🔍🦠")
         file = await context.bot.get_file(doc.file_id)
