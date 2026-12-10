@@ -1267,6 +1267,76 @@ def _get_cookiefile():
     except: pass
     return None
 
+
+def _try_invidious(url: str, mode: str, outdir: str):
+    # فالبک طلایی: Invidious - سرورهای Invidious از طرف خودشون ویدیو رو از یوتیوب می‌گیرن، IP رندر مهم نیست!
+    import requests as _rq, re as _re
+    m = _re.search(r'(?:v=|youtu\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})', url)
+    if not m: raise RuntimeError("این لینک یوتیوب نیست!")
+    vid = m.group(1)
+    instances = ["https://inv.nadeko.net","https://inv.us.projectsegfau.lt","https://invidious.privacyredirect.com","https://yv.privacyredirect.com","https://iv.datura.network","https://inv.vern.cc","https://invidious.flokinet.to"]
+    last = None
+    for base in instances:
+        try:
+            r = _rq.get(f"{base}/api/v1/videos/{vid}", timeout=20, headers={"User-Agent":"Mozilla/5.0"})
+            if r.status_code != 200: continue
+            j = r.json()
+            title = j.get("title","media") or "media"
+            title = _re.sub(r'[^\w\s\-\.]','',title)[:80] or "media"
+            cands = []
+            if mode == "dl_mp3":
+                # بهترین صدا
+                for f in (j.get("adaptiveFormats") or []):
+                    if f.get("type","").startswith("audio/"):
+                        cands.append(f)
+                cands.sort(key=lambda x: x.get("bitrate",0), reverse=True)
+                ext = "mp3"
+                # Invidious صدا رو معمولاً webm/opus میده - باید به mp3 تبدیل بشه، اگه ffmpeg نبود همون فایل رو می‌فرستیم!
+                # برای سادگی: فایل رو با پسوند درست دانلود می‌کنیم، تلگرام خودش پخشش می‌کنه!
+                if cands:
+                    dl = cands[0].get("url")
+                    if dl:
+                        rr = _rq.get(dl, timeout=120, headers={"User-Agent":"Mozilla/5.0"})
+                        if rr.status_code==200 and len(rr.content)>10000:
+                            # سعی کن با ffmpeg به mp3 تبدیل کنی، اگه نشد همون رو بفرست
+                            import tempfile as _tf, subprocess as _sp
+                            raw = os.path.join(outdir, _uuid.uuid4().hex[:8] + ".webm")
+                            open(raw,"wb").write(rr.content)
+                            out = os.path.join(outdir, _uuid.uuid4().hex[:8] + ".mp3")
+                            try:
+                                _sp.run(["ffmpeg","-y","-i",raw,out], capture_output=True, timeout=90)
+                                if os.path.exists(out) and os.path.getsize(out)>10000:
+                                    try: os.remove(raw)
+                                    except: pass
+                                    return out, title
+                            except: pass
+                            # ffmpeg نبود: همون webm رو به اسم mp3 برگردون (تلگرام پخش می‌کنه!)
+                            try: os.rename(raw, out)
+                            except: pass
+                            return out, title
+            else:
+                h = 1080 if mode=="dl_1080" else 1440
+                for f in (j.get("formatStreams") or []):
+                    try:
+                        res = int(str(f.get("resolution","0p")).replace("p",""))
+                    except: res = 0
+                    if res <= h and f.get("url"):
+                        cands.append((res,f))
+                cands.sort(key=lambda x: x[0], reverse=True)
+                if cands:
+                    dl = cands[0][1].get("url")
+                    rr = _rq.get(dl, timeout=180, headers={"User-Agent":"Mozilla/5.0"})
+                    if rr.status_code==200 and len(rr.content)>10000:
+                        out = os.path.join(outdir, _uuid.uuid4().hex[:8] + ".mp4")
+                        open(out,"wb").write(rr.content)
+                        return out, title
+            last = "Invidious فرمت مناسب پیدا نکرد"
+        except Exception as e:
+            last = e
+            print(f"invidious {base} failed: {e}")
+            continue
+    raise RuntimeError(f"Invidious هم نتونست: {last}")
+
 def _try_cobalt(url: str, mode: str, outdir: str):
     # فالبک: اگه یوتیوب yt-dlp رو بلاک کرد، از Cobalt استفاده کن (سرور Cobalt IP تمیز داره!)
     # Cobalt API: https://api.cobalt.tools
@@ -1350,10 +1420,15 @@ def _run_ytdlp(url: str, mode: str, outdir: str):
             if ai < len(attempts)-1:
                 continue
             raise last_err
-    # اگه همه تلاش‌های yt-dlp برای یوتیوب شکست خورد، Cobalt رو امتحان کن!
+    # اگه همه تلاش‌های yt-dlp برای یوتیوب شکست خورد: اول Invidious، بعد Cobalt!
     if is_yt:
         try:
-            print("yt-dlp failed, trying Cobalt fallback...")
+            print("yt-dlp failed, trying Invidious fallback...")
+            return _try_invidious(url, mode, outdir)
+        except Exception as ie:
+            print(f"Invidious fallback failed: {ie}")
+        try:
+            print("Invidious failed, trying Cobalt fallback...")
             return _try_cobalt(url, mode, outdir)
         except Exception as ce:
             print(f"Cobalt fallback failed: {ce}")
