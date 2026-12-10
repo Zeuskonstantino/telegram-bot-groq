@@ -1800,4 +1800,18 @@ if __name__ == "__main__":
     try:
         asyncio.set_event_loop(asyncio.new_event_loop())
     except: pass
+    # Keep-alive برای رندر: Web Service منتظر یه پورت HTTP می‌مونه، اگه نباشه Timed Out میده!
+    try:
+        import threading as _th, http.server as _hs, socketserver as _ss, os as _os2
+        _port = int(_os2.environ.get("PORT", 10000))
+        class _H(_hs.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200); self.send_header("Content-Type","text/plain"); self.end_headers(); self.wfile.write(b"Shahrokh Bot is alive!")
+            def log_message(self, *a): pass
+        _ss.TCPServer.allow_reuse_address = True
+        _srv = _ss.TCPServer(("0.0.0.0", _port), _H)
+        _th.Thread(target=_srv.serve_forever, daemon=True).start()
+        print(f"Keep-alive server on PORT {_port}")
+    except Exception as _e:
+        print(f"keep-alive failed (ignore): {_e}")
     app.run_polling()
