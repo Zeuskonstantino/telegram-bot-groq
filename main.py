@@ -1461,14 +1461,255 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         await update.message.reply_text(f"خطا: {e}")
 
+# ============ VPN / PROXY / DNS WATCHER (شاهراه اطلاعات - گیت‌هاب) ============
+# لیست استاد شاهرخ از روی عکس پوشه filters (23 تا) + فیلترشکن‌های روسی و چینی + بهترین‌های خودم
+VPN_WATCH_FILE = "vpn_seen.json"
+VPN_LIST_FILE = "vpn_list.json"
+VPN_WATCH_LIST = [
+  {"name": "DeltaTor", "repo": "", "cat": "Tor", "country": "IR", "note": "از پوشه filters استاد - تور"},
+  {"name": "digital-bypass", "repo": "", "cat": "AntiDPI", "country": "IR", "note": "از پوشه filters استاد - دور زدن DPI"},
+  {"name": "DNSHop", "repo": "", "cat": "DNS", "country": "IR", "note": "از پوشه filters استاد - DNS"},
+  {"name": "fg80", "repo": "", "cat": "Proxy", "country": "IR", "note": "از پوشه filters استاد - fg80sp.exe"},
+  {"name": "Lantern", "repo": "getlantern/lantern", "cat": "VPN", "country": "US", "note": "از پوشه filters استاد"},
+  {"name": "mischiefpingu", "repo": "", "cat": "Proxy", "country": "IR", "note": "از پوشه filters استاد"},
+  {"name": "New USF", "repo": "", "cat": "VPN", "country": "IR", "note": "از پوشه filters استاد - New usf"},
+  {"name": "Nova", "repo": "", "cat": "VPN", "country": "IR", "note": "از پوشه filters استاد"},
+  {"name": "OnionHop V3", "repo": "", "cat": "Tor", "country": "IR", "note": "از پوشه filters استاد - پیاز"},
+  {"name": "OpenRung", "repo": "", "cat": "Proxy", "country": "IR", "note": "از پوشه filters استاد"},
+  {"name": "rdnbenet", "repo": "", "cat": "Proxy", "country": "IR", "note": "از پوشه filters استاد - rdnbenet.exe"},
+  {"name": "SDC", "repo": "", "cat": "Proxy", "country": "IR", "note": "از پوشه filters استاد"},
+  {"name": "Se7en Pro", "repo": "", "cat": "VPN", "country": "IR", "note": "از پوشه filters استاد"},
+  {"name": "SoftEther VPN", "repo": "SoftEtherVPN/SoftEtherVPN", "cat": "VPN", "country": "JP", "note": "از پوشه filters استاد - SoftEther Client Manager"},
+  {"name": "Throne", "repo": "", "cat": "VPN", "country": "IR", "note": "از پوشه filters استاد"},
+  {"name": "Tor Browser", "repo": "torproject/tor", "cat": "Tor", "country": "US", "note": "از پوشه filters استاد"},
+  {"name": "UAC Spoofer", "repo": "", "cat": "Spoofer", "country": "IR", "note": "از پوشه filters استاد - UAC Spoofer Desktop"},
+  {"name": "Usque", "repo": "", "cat": "VPN", "country": "IR", "note": "از پوشه filters استاد - sing-box"},
+  {"name": "WhiteAesther", "repo": "", "cat": "VPN", "country": "IR", "note": "از پوشه filters استاد"},
+  {"name": "WhiteDNS", "repo": "", "cat": "DNS", "country": "IR", "note": "از پوشه filters استاد - WhiteDNS Desktop"},
+  {"name": "WhiteVPN", "repo": "", "cat": "VPN", "country": "IR", "note": "از پوشه filters استاد - WhiteVPN Desktop"},
+  {"name": "Zarp", "repo": "", "cat": "Proxy", "country": "IR", "note": "از پوشه filters استاد"},
+  {"name": "ZAPUSK AntiDPI", "repo": "", "cat": "AntiDPI", "country": "RU", "note": "از پوشه filters استاد - روسی - ZAPUSK gareck AntiDPI .cmd"},
+  {"name": "GoodbyeDPI", "repo": "ValdikSS/GoodbyeDPI", "cat": "AntiDPI", "country": "RU", "note": "روسی - بهترین دور زدن DPI ویندوز"},
+  {"name": "zapret", "repo": "bol-van/zapret", "cat": "AntiDPI", "country": "RU", "note": "روسی - دور زدن DPI لینوکس/ویندوز"},
+  {"name": "ByeDPI", "repo": "hufrea/byedpi", "cat": "AntiDPI", "country": "RU", "note": "روسی - ByeDPI اندروید/دسکتاپ"},
+  {"name": "AmneziaVPN", "repo": "amnezia-vpn/amnezia-client", "cat": "VPN", "country": "RU", "note": "روسی - Amnezia VPN"},
+  {"name": "PowerTunnel", "repo": "krlvm/PowerTunnel", "cat": "AntiDPI", "country": "RU", "note": "روسی - PowerTunnel اندروید"},
+  {"name": "V2rayN", "repo": "2dust/v2rayN", "cat": "VPN", "country": "CN", "note": "چینی - V2rayN ویندوز"},
+  {"name": "V2rayNG", "repo": "2dust/v2rayNG", "cat": "VPN", "country": "CN", "note": "چینی - V2rayNG اندروید"},
+  {"name": "NekoBox", "repo": "MatsuriDayo/NekoBoxForAndroid", "cat": "VPN", "country": "CN", "note": "چینی - NekoBox اندروید sing-box"},
+  {"name": "NekoRay", "repo": "MatsuriDayo/NekoRay", "cat": "VPN", "country": "CN", "note": "چینی - NekoRay دسکتاپ"},
+  {"name": "Clash Meta / Mihomo", "repo": "MetaCubeX/mihomo", "cat": "Proxy", "country": "CN", "note": "چینی - Clash Meta هسته پروکسی"},
+  {"name": "Clash for Windows", "repo": "Dreamacro/clash", "cat": "Proxy", "country": "CN", "note": "چینی - Clash هسته"},
+  {"name": "FlClash", "repo": "chen08209/FlClash", "cat": "Proxy", "country": "CN", "note": "چینی - FlClash چندپلتفرم"},
+  {"name": "sing-box", "repo": "SagerNet/sing-box", "cat": "Core", "country": "INT", "note": "هسته Usque / NekoBox / Hiddify"},
+  {"name": "Xray-core", "repo": "XTLS/Xray-core", "cat": "Core", "country": "INT", "note": "هسته VLESS / VMess / Trojan"},
+  {"name": "Hysteria2", "repo": "apernet/hysteria", "cat": "Core", "country": "INT", "note": "هسته Hysteria2"},
+  {"name": "Hiddify", "repo": "hiddify/hiddify-app", "cat": "VPN", "country": "IR", "note": "Hiddify - ساده و قوی"},
+  {"name": "Streisand", "repo": "", "cat": "VPN", "country": "INT", "note": "Streisand iOS"},
+  {"name": "WireGuard", "repo": "WireGuard/wireguard-windows", "cat": "VPN", "country": "INT", "note": "WireGuard ویندوز"},
+  {"name": "OpenVPN", "repo": "OpenVPN/openvpn", "cat": "VPN", "country": "INT", "note": "OpenVPN"},
+  {"name": "Psiphon", "repo": "Psiphon-Labs/psiphon-tunnel-core", "cat": "VPN", "country": "CA", "note": "Psiphon - سایفون"},
+  {"name": "Outline", "repo": "Jigsaw-Code/outline-client", "cat": "VPN", "country": "US", "note": "Outline - اوت‌لاین گوگل"},
+  {"name": "SpoofDPI", "repo": "xvzc/SpoofDPI", "cat": "AntiDPI", "country": "KR", "note": "SpoofDPI - دور زدن DPI"},
+  {"name": "WARP / cloudflared", "repo": "cloudflare/cloudflared", "cat": "VPN", "country": "US", "note": "Cloudflare WARP / cloudflared"},
+  {"name": "Shadowsocks", "repo": "shadowsocks/shadowsocks-windows", "cat": "Proxy", "country": "INT", "note": "Shadowsocks ویندوز"},
+  {"name": "Trojan", "repo": "trojan-gfw/trojan", "cat": "Core", "country": "INT", "note": "Trojan هسته"},
+  {"name": "DNSCrypt-proxy", "repo": "DNSCrypt/dnscrypt-proxy", "cat": "DNS", "country": "INT", "note": "DNSCrypt - رمزگذاری DNS"},
+  {"name": "AdGuard Home", "repo": "AdguardTeam/AdGuardHome", "cat": "DNS", "country": "INT", "note": "AdGuard Home - DNS + تبلیغ‌زدا"},
+  {"name": "dnsx (DNS Scanner)", "repo": "projectdiscovery/dnsx", "cat": "DNS Scanner", "country": "INT", "note": "DNS Scanner - اسکن DNS"},
+  {"name": "massdns (DNS Scanner)", "repo": "blechschmidt/massdns", "cat": "DNS Scanner", "country": "INT", "note": "DNS Scanner - اسکن انبوه DNS"},
+  {"name": "DNSRecon (DNS Scanner)", "repo": "darkoperator/dnsrecon", "cat": "DNS Scanner", "country": "INT", "note": "DNS Scanner - شناسایی DNS"},
+  {"name": "Subfinder (DNS Scanner)", "repo": "projectdiscovery/subfinder", "cat": "DNS Scanner", "country": "INT", "note": "DNS Scanner - پیدا کردن ساب‌دامین"},
+]
+def vpn_load_json(fname, default):
+    try:
+        import json as _j
+        with open(fname, encoding="utf-8") as f: return _j.load(f)
+    except Exception: return default
+def vpn_save_json(fname, data):
+    try:
+        import json as _j
+        with open(fname, "w", encoding="utf-8") as f: _j.dump(data, f, ensure_ascii=False, indent=1)
+    except Exception as e: print(f"vpn save error: {e}")
+def vpn_get_list():
+    extra = vpn_load_json(VPN_LIST_FILE, [])
+    seen_names = {x.get("name","").lower() for x in VPN_WATCH_LIST}
+    out = list(VPN_WATCH_LIST)
+    for x in extra:
+        if x.get("name","").lower() not in seen_names: out.append(x)
+    return out
+def github_headers():
+    h = {"Accept": "application/vnd.github+json", "User-Agent": "Shahrokh-VPN-Watcher"}
+    tok = os.getenv("GITHUB_TOKEN")
+    if tok: h["Authorization"] = "Bearer " + tok
+    return h
+def github_latest_release(repo):
+    try:
+        import requests as _rq
+        r = _rq.get("https://api.github.com/repos/" + repo + "/releases/latest", headers=github_headers(), timeout=20)
+        if r.status_code != 200: return None
+        d = r.json()
+        assets = []
+        for a in d.get("assets", [])[:10]:
+            assets.append({"name": a.get("name",""), "size": a.get("size",0), "url": a.get("browser_download_url","")})
+        return {"tag": d.get("tag_name",""), "name": d.get("name",""), "published": (d.get("published_at","") or "")[:10], "body": (d.get("body","") or "")[:600], "html_url": d.get("html_url",""), "assets": assets}
+    except Exception as e:
+        print(f"github release error {repo}: {e}")
+        return None
+def github_search_new_vpn():
+    try:
+        import requests as _rq, datetime as _dt
+        week_ago = (_dt.date.today() - _dt.timedelta(days=7)).isoformat()
+        q = "vpn+OR+proxy+OR+antidpi+OR+dns+created:>" + week_ago
+        r = _rq.get("https://api.github.com/search/repositories?q=" + q + "&sort=stars&order=desc&per_page=10", headers=github_headers(), timeout=20)
+        if r.status_code != 200: return []
+        out = []
+        for d in r.json().get("items", []):
+            if (d.get("stargazers_count",0) or 0) < 50: continue
+            out.append({"name": d.get("full_name",""), "repo": d.get("full_name",""), "cat": "NEW", "country": "?", "note": (d.get("description","") or "")[:150] + " | stars: " + str(d.get("stargazers_count",0)), "stars": d.get("stargazers_count",0)})
+        return out
+    except Exception as e:
+        print(f"github search error: {e}")
+        return []
+async def vpn_check_one(update_or_bot, item, seen, silent=False):
+    repo = item.get("repo","")
+    if not repo: return None
+    rel = github_latest_release(repo)
+    if not rel: return None
+    key = repo.lower()
+    old_tag = seen.get(key, "")
+    if old_tag == rel["tag"]: return None
+    seen[key] = rel["tag"]
+    vpn_save_json(VPN_WATCH_FILE, seen)
+    is_new = (old_tag == "")
+    if silent and is_new: return None
+    txt = ("🆕 آپدیت جدید!" if not is_new else "✅ به لیست اضافه شد - آخرین نسخه:") + chr(10) + chr(10)
+    txt += "📌 " + item.get("name","") + " (" + item.get("cat","") + ")" + chr(10)
+    txt += "🏷 نسخه: " + rel["tag"] + chr(10)
+    txt += "📅 تاریخ: " + rel["published"] + chr(10)
+    if rel["body"]: txt += chr(10) + "📝 تغییرات:" + chr(10) + rel["body"][:400] + chr(10)
+    txt += chr(10) + "🔗 صفحه ریلیز: " + rel["html_url"] + chr(10)
+    small = [a for a in rel["assets"] if a["size"] > 0 and a["size"] < 45*1024*1024 and any(a["name"].lower().endswith(e) for e in [".exe",".apk",".zip",".msi",".dmg",".tar.gz"])]
+    if small:
+        txt += chr(10) + "📦 فایل‌ها (زیر 45 مگ - مستقیم):" + chr(10)
+        for a in small[:4]: txt += "• " + a["name"] + " (" + str(round(a["size"]/1024/1024,1)) + " MB)" + chr(10) + "  " + a["url"] + chr(10)
+    else:
+        txt += chr(10) + "📦 فایل: بالای 45 مگ یا فقط سورس - از لینک ریلیز دانلود کن (بعد با VirusTotal چک کن!)" + chr(10)
+    txt += chr(10) + "⚠️ قبل از نصب، فایل رو با VirusTotal چک کن!"
+    return txt
+async def vpn_check_all(context_or_bot, send_fn, silent_first=False):
+    seen = vpn_load_json(VPN_WATCH_FILE, {})
+    lst = vpn_get_list()
+    sent = 0
+    for item in lst:
+        try:
+            txt = await vpn_check_one(None, item, seen, silent=silent_first)
+            if txt:
+                await send_fn(txt)
+                sent += 1
+                await asyncio.sleep(1)
+        except Exception as e: print(f"vpn check {item.get(chr(39)+chr(39)+chr(39)) if False else item.get(chr(39)+chr(110)+chr(97)+chr(109)+chr(101)+chr(39)) if False else item.get(chr(110)+chr(97)+chr(109)+chr(101))}: {e}")
+        await asyncio.sleep(0.5)
+    return sent
+async def vpn_watcher_loop(app):
+    await asyncio.sleep(60)
+    first = True
+    while True:
+        try:
+            async def _send(txt):
+                await app.bot.send_message(chat_id=ALLOWED_USER_ID, text=txt)
+            await vpn_check_all(None, _send, silent_first=first)
+            first = False
+            newbies = github_search_new_vpn()
+            cur = vpn_get_list()
+            cur_repos = {x.get("repo","").lower() for x in cur}
+            extra = vpn_load_json(VPN_LIST_FILE, [])
+            changed = False
+            for nb in newbies:
+                if nb["repo"].lower() not in cur_repos:
+                    extra.append(nb); changed = True
+                    await app.bot.send_message(chat_id=ALLOWED_USER_ID, text="🆕 فیلترشکن / پروکسی جدید پیدا شد و خودش به لیست اضافه شد!" + chr(10) + chr(10) + "📌 " + nb["repo"] + chr(10) + "⭐ ستاره: " + str(nb.get("stars",0)) + chr(10) + "📝 " + nb.get("note","") + chr(10) + chr(10) + "🔗 https://github.com/" + nb["repo"] + chr(10) + "⚠️ قبل از نصب، با VirusTotal چک کن!")
+            if changed: vpn_save_json(VPN_LIST_FILE, extra)
+        except Exception as e: print(f"watcher loop error: {e}")
+        await asyncio.sleep(7200)
+async def vpnlist_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    lst = vpn_get_list()
+    cats = {}
+    for x in lst: cats.setdefault(x.get("cat","?"), []).append(x)
+    txt = "📋 لیست فیلترشکن‌ها (" + str(len(lst)) + " تا):" + chr(10) + chr(10)
+    for c, items in cats.items():
+        txt += "── " + c + " (" + str(len(items)) + ")" + chr(10)
+        for x in items: txt += "• " + x.get("name","") + " [" + x.get("country","") + "]" + (" | " + x.get("repo","") if x.get("repo") else "") + chr(10)
+        txt += chr(10)
+    txt += "دستورات:" + chr(10) + "/vpncheck = چک کردن الان" + chr(10) + "/vpnadd نام | owner/repo = اضافه کردن" + chr(10) + "/vpndel نام = حذف کردن" + chr(10) + "/vpn نام = اطلاعات یه فیلترشکن"
+    await send_long(update.message, txt, reply_markup=get_keyboard())
+async def vpncheck_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    await update.message.reply_text("دارم گیت‌هاب رو چک می‌کنم... 🔍 (ممکنه 1-2 دقیقه طول بکشه)")
+    seen = vpn_load_json(VPN_WATCH_FILE, {})
+    sent = 0
+    for item in vpn_get_list():
+        if not item.get("repo"): continue
+        rel = github_latest_release(item["repo"])
+        if not rel: continue
+        key = item["repo"].lower()
+        if seen.get(key) == rel["tag"]: continue
+        txt = await vpn_check_one(None, item, seen, silent=False)
+        if txt: await send_long(update.message, txt, reply_markup=get_keyboard()); sent += 1
+        await asyncio.sleep(0.5)
+    if sent == 0: await update.message.reply_text("✅ همه به‌روزن! آپدیت جدیدی نیومده!")
+    else: await update.message.reply_text(f"✅ {sent} تا آپدیت جدید پیدا شد و فرستادم!")
+async def vpnadd_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    arg = " ".join(context.args or [])
+    if "|" not in arg: await update.message.reply_text("فرمت: /vpnadd نام | owner/repo" + chr(10) + "مثال: /vpnadd MyVPN | user/myvpn"); return
+    name, repo = [x.strip() for x in arg.split("|", 1)]
+    extra = vpn_load_json(VPN_LIST_FILE, [])
+    if any(x.get("name","").lower() == name.lower() for x in extra) or any(x.get("name","").lower() == name.lower() for x in VPN_WATCH_LIST): await update.message.reply_text("این اسم قبلا توی لیسته!"); return
+    extra.append({"name": name, "repo": repo, "cat": "USER", "country": "?", "note": "اضافه شده توسط استاد"})
+    vpn_save_json(VPN_LIST_FILE, extra)
+    await update.message.reply_text(f"✅ {name} به لیست اضافه شد! ({repo})" + chr(10) + "حالا با /vpncheck چکش می‌کنم...")
+async def vpndel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    name = " ".join(context.args or []).strip().lower()
+    if not name: await update.message.reply_text("فرمت: /vpndel نام"); return
+    extra = vpn_load_json(VPN_LIST_FILE, [])
+    new_extra = [x for x in extra if x.get("name","").lower() != name]
+    if len(new_extra) != len(extra): vpn_save_json(VPN_LIST_FILE, new_extra); await update.message.reply_text(f"✅ {name} حذف شد!"); return
+    await update.message.reply_text("این اسم توی لیست قابل حذف (دستی) نیست - یا توی لیست اصلیه یا پیدا نشد!")
+async def vpninfo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    name = " ".join(context.args or []).strip().lower()
+    if not name: await update.message.reply_text("فرمت: /vpn نام" + chr(10) + "مثال: /vpn Usque"); return
+    for item in vpn_get_list():
+        if name in item.get("name","").lower():
+            txt = "📌 " + item["name"] + chr(10) + "دسته: " + item.get("cat","") + " | کشور: " + item.get("country","") + chr(10) + "📝 " + item.get("note","") + chr(10)
+            if item.get("repo"):
+                txt += "🔗 https://github.com/" + item["repo"] + chr(10)
+                rel = github_latest_release(item["repo"])
+                if rel: txt += "🏷 آخرین نسخه: " + rel["tag"] + " (" + rel["published"] + ")" + chr(10) + "🔗 " + rel["html_url"]
+            else: txt += "🔗 ریپوی گیت‌هاب نداره - با سرچ اسمش توی گیت‌هاب پیداش می‌کنم!"
+            await send_long(update.message, txt, reply_markup=get_keyboard()); return
+    await update.message.reply_text("پیدا نکردم! با /vpnlist لیست رو ببین!")
+
 app = Application.builder().token(TOKEN).build()
 app.add_handler(CommandHandler("start", start))
+app.add_handler(CommandHandler("vpnlist", vpnlist_cmd))
+app.add_handler(CommandHandler("vpncheck", vpncheck_cmd))
+app.add_handler(CommandHandler("vpnadd", vpnadd_cmd))
+app.add_handler(CommandHandler("vpndel", vpndel_cmd))
+app.add_handler(CommandHandler("vpn", vpninfo_cmd))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 app.add_handler(MessageHandler(filters.VOICE, voice_handler))
 app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
 app.add_handler(MessageHandler(filters.Document.IMAGE, document_handler))
 app.add_handler(MessageHandler(filters.VIDEO | filters.AUDIO | filters.VIDEO_NOTE | filters.Sticker.ALL, media_file_handler))
 app.add_handler(CallbackQueryHandler(button_click))
+
+async def _vpn_post_init(app):
+    asyncio.create_task(vpn_watcher_loop(app))
+app.post_init = _vpn_post_init
 
 if __name__ == "__main__":
     try:
