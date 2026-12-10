@@ -1254,13 +1254,17 @@ def media_keyboard():
         [InlineKeyboardButton("🎬 Video 1440 - تماشا + دانلود", callback_data="dl_1440")],
     ])
 
+# IMPORTANT: Cookies are NOT stored in this file!
+# Put them in Render -> Environment -> YT_COOKIES (paste the whole .txt content there).
+# That way GitHub never sees your cookies and your account stays safe.
+# _get_cookiefile() below reads YT_COOKIES first.
 def _get_cookiefile():
     try:
         if os.getenv("YT_COOKIES") and len(os.getenv("YT_COOKIES")) > 100:
             p = "/tmp/cookies.txt"
             open(p,"w",encoding="utf-8").write(os.getenv("YT_COOKIES"))
             return p
-        for cand in ("cookies.txt","./cookies.txt","/tmp/cookies.txt"):
+        for cand in ("cookies.txt","./cookies.txt","/tmp/cookies.txt","www.youtube.com_cookies.txt","./www.youtube.com_cookies.txt"):
             if os.path.exists(cand) and os.path.getsize(cand) > 100:
                 try:
                     _t = open(cand, encoding="utf-8", errors="ignore").read()
@@ -1576,6 +1580,15 @@ async def handle_media_download(update, context, mode: str):
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
+    # اگه کاربر محتوای کوکی رو به صورت متن پیست کرد (نه فایل!)، ذخیره‌اش کن!
+    _paste = (update.message.text or "")
+    if len(_paste) > 500 and (".youtube.com" in _paste) and ("SID" in _paste or "LOGIN_INFO" in _paste):
+        try:
+            open("cookies.txt","w",encoding="utf-8").write(_paste)
+            await update.message.reply_text("✅ کوکی رو از متنی که فرستادی ذخیره کردم!\n\nحالا بزن /cookie تا چک کنی! بعد لینک رو بفرست!")
+        except Exception as e:
+            await update.message.reply_text(f"❌ نشد ذخیره کنم: {e}")
+        return
     # اگه کاربر /cookie رو به صورت متن فرستاد (نه کامند)، بازم جواب بده!
     _raw = (update.message.text or "").strip().lower()
     if _raw in ("/cookie","cookie","/cookies","cookies"):
@@ -1629,6 +1642,11 @@ async def cookie_status_handler(update: Update, context: ContextTypes.DEFAULT_TY
 
 async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     import uuid as _uuid, glob as _glob, shutil as _sh
+    # اول بگو رسیدم! حتی قبل از چک آیدی - تا معلوم بشه هندلر صدا خورده!
+    try:
+        await update.message.reply_text("👀 فایلت رسید! دارم بررسی می‌کنم...")
+    except Exception:
+        pass
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text(f"⛔ این ربات خصوصیه. آیدی تو: {update.effective_user.id}"); return
     try:
