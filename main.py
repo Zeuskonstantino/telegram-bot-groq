@@ -1449,15 +1449,23 @@ def _run_ytdlp(url: str, mode: str, outdir: str):
     uid = _uuid.uuid4().hex[:8]
     base = os.path.join(outdir, uid)
     is_yt = "youtube.com" in url or "youtu.be" in url
-    # برای یوتیوب: 3 تا تلاش با کلاینت‌های مختلف - اینجوری "Sign in to confirm you're not a bot" دور زده میشه!
-    # اندروید و iOS معمولاً کوکی نمی‌خوان!
+    _has_cookie = _get_cookiefile() is not None
+    print(f"yt-dlp: has_cookie={_has_cookie}")
     if is_yt:
-        attempts = [
-            {"player_client": ["android"], "player_skip": ["webpage","configs"]},
-            {"player_client": ["ios"], "player_skip": ["webpage","configs"]},
-            {"player_client": ["web","android","ios"]},
-            {"player_client": ["android_music"], "player_skip": ["webpage"]},
-        ]
+        if _has_cookie:
+            attempts = [
+                {"player_client": ["web"]},
+                {"player_client": ["web","android","ios"]},
+                {"player_client": ["android"], "player_skip": ["webpage","configs"]},
+                {"player_client": ["ios"], "player_skip": ["webpage","configs"]},
+            ]
+        else:
+            attempts = [
+                {"player_client": ["android"], "player_skip": ["webpage","configs"]},
+                {"player_client": ["ios"], "player_skip": ["webpage","configs"]},
+                {"player_client": ["web","android","ios"]},
+                {"player_client": ["android_music"], "player_skip": ["webpage"]},
+            ]
     else:
         attempts = [{}]
     last_err = None
@@ -1568,6 +1576,11 @@ async def handle_media_download(update, context, mode: str):
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
+    # اگه کاربر /cookie رو به صورت متن فرستاد (نه کامند)، بازم جواب بده!
+    _raw = (update.message.text or "").strip().lower()
+    if _raw in ("/cookie","cookie","/cookies","cookies"):
+        await cookie_status_handler(update, context)
+        return
     _txt = (update.message.text or "") + " " + (update.message.caption or "")
     _media = is_media_url(_txt)
     if _media:
