@@ -8,3 +8,4 @@ jdatetime
 opencv-python-headless
 qrcode
 yt-dlp
+bgutil-ytdlp-pot-provider
