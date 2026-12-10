@@ -1268,6 +1268,69 @@ def _get_cookiefile():
     return None
 
 
+
+def _try_piped(url: str, mode: str, outdir: str):
+    # Piped: مثل Invidious ولی API ساده‌تر و معمولاً پایدارتر!
+    import requests as _rq, re as _re
+    m = _re.search(r'(?:v=|youtu\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})', url)
+    if not m: raise RuntimeError("لینک یوتیوب نیست!")
+    vid = m.group(1)
+    instances = ["https://pipedapi.kavin.rocks","https://pipedapi.adminforge.de","https://pipedapi.leptons.xyz","https://pipedapi.r4fo.com","https://api-piped.mha.fi"]
+    last=None
+    for base in instances:
+        try:
+            r = _rq.get(f"{base}/streams/{vid}", timeout=20, headers={"User-Agent":"Mozilla/5.0"})
+            if r.status_code!=200: continue
+            j=r.json()
+            title=_re.sub(r'[^\w\s\-\.]','',j.get("title","media") or "media")[:80] or "media"
+            if mode=="dl_mp3":
+                cands=[f for f in (j.get("audioStreams") or []) if f.get("url")]
+                cands.sort(key=lambda x: x.get("bitrate",0), reverse=True)
+                if not cands: continue
+                rr=_rq.get(cands[0]["url"], timeout=120, headers={"User-Agent":"Mozilla/5.0"})
+                if rr.status_code!=200 or len(rr.content)<10000: continue
+                import subprocess as _sp
+                raw=os.path.join(outdir,_uuid.uuid4().hex[:8]+".webm")
+                open(raw,"wb").write(rr.content)
+                out=os.path.join(outdir,_uuid.uuid4().hex[:8]+".mp3")
+                try:
+                    _sp.run(["ffmpeg","-y","-i",raw,out], capture_output=True, timeout=90)
+                    if os.path.exists(out) and os.path.getsize(out)>10000:
+                        try: os.remove(raw)
+                        except: pass
+                        return out,title
+                except: pass
+                try: os.rename(raw,out)
+                except: pass
+                return out,title
+            else:
+                h=1080 if mode=="dl_1080" else 1440
+                cands=[]
+                for f in (j.get("videoStreams") or []):
+                    if not f.get("url"): continue
+                    try: res=int(str(f.get("quality","0p")).replace("p",""))
+                    except: res=0
+                    # فقط mp4 با صدا (نه فقط ویدیو!)
+                    if res<=h and res>0 and f.get("mimeType","").startswith("video/mp4"):
+                        cands.append((res,f))
+                if not cands:
+                    # اگه mp4 با صدا نبود، هر ویدیویی رو بگیر (yt-dlp هم جدا می‌گیره، ولی Piped جدا نمی‌ده!)
+                    for f in (j.get("videoStreams") or []):
+                        if f.get("url"):
+                            try: res=int(str(f.get("quality","0p")).replace("p",""))
+                            except: res=0
+                            if res<=h: cands.append((res,f))
+                cands.sort(key=lambda x: x[0], reverse=True)
+                if not cands: continue
+                rr=_rq.get(cands[0][1]["url"], timeout=180, headers={"User-Agent":"Mozilla/5.0"})
+                if rr.status_code!=200 or len(rr.content)<10000: continue
+                out=os.path.join(outdir,_uuid.uuid4().hex[:8]+".mp4")
+                open(out,"wb").write(rr.content)
+                return out,title
+        except Exception as e:
+            last=e; print(f"piped {base} failed: {e}"); continue
+    raise RuntimeError(f"Piped هم نتونست: {last}")
+
 def _try_invidious(url: str, mode: str, outdir: str):
     # فالبک طلایی: Invidious - سرورهای Invidious از طرف خودشون ویدیو رو از یوتیوب می‌گیرن، IP رندر مهم نیست!
     import requests as _rq, re as _re
@@ -1420,10 +1483,15 @@ def _run_ytdlp(url: str, mode: str, outdir: str):
             if ai < len(attempts)-1:
                 continue
             raise last_err
-    # اگه همه تلاش‌های yt-dlp برای یوتیوب شکست خورد: اول Invidious، بعد Cobalt!
+    # اگه همه تلاش‌های yt-dlp برای یوتیوب شکست خورد: اول Piped، بعد Invidious، بعد Cobalt!
     if is_yt:
         try:
-            print("yt-dlp failed, trying Invidious fallback...")
+            print("yt-dlp failed, trying Piped fallback...")
+            return _try_piped(url, mode, outdir)
+        except Exception as pe:
+            print(f"Piped fallback failed: {pe}")
+        try:
+            print("Piped failed, trying Invidious fallback...")
             return _try_invidious(url, mode, outdir)
         except Exception as ie:
             print(f"Invidious fallback failed: {ie}")
@@ -1466,7 +1534,7 @@ async def handle_media_download(update, context, mode: str):
         if "Private" in err or "Login required" in err or "login" in err.lower():
             msg = "❌ این پست خصوصیه یا نیاز به لاگین داره!\nپیج‌های عمومی رو بفرست، اونا اوکی‌ان!"
         elif "Sign in to confirm" in err or "not a bot" in err or "cookies" in err.lower():
-            msg = "❌ یوتیوب IP رندر رو بلاک کرده! (هم yt-dlp هم Cobalt رو امتحان کردم!)\n\n💡 راه قطعی: فایل cookies.txt یوتیوب رو بذار توی گیت‌هاب!\n(توی مرورگرت با اکانت گوگل لاگین کن، با افزونه Get cookies.txt Locally خروجی بگیر، فایل رو بذار کنار main.py)\n\n❌ یوتیوب گفت: مطمئن نیستم ربات نیستی! (IP رندر رو بلاک کرده!)\n\n💡 راه‌حل:\n1️⃣ 5 دقیقه صبر کن، دوباره همون لینک رو بفرست (گاهی خودش درست میشه!)\n2️⃣ یه لینک دیگه از همون آهنگ بفرست!\n3️⃣ اگه بازم نشد، بگو کوکی یوتیوب رو به ربات اضافه کنم (با یه فایل cookies.txt)!"
+            msg = "❌ یوتیوب IP رندر رو بلاک کرده! (yt-dlp + Piped + Invidious + Cobalt رو امتحان کردم!)\n\n💡 راه قطعی: فایل cookies.txt یوتیوب رو بذار توی گیت‌هاب!\n(توی مرورگرت با اکانت گوگل لاگین کن، با افزونه Get cookies.txt Locally خروجی بگیر، فایل رو بذار کنار main.py)\n\n❌ یوتیوب گفت: مطمئن نیستم ربات نیستی! (IP رندر رو بلاک کرده!)\n\n💡 راه‌حل:\n1️⃣ 5 دقیقه صبر کن، دوباره همون لینک رو بفرست (گاهی خودش درست میشه!)\n2️⃣ یه لینک دیگه از همون آهنگ بفرست!\n3️⃣ اگه بازم نشد، بگو کوکی یوتیوب رو به ربات اضافه کنم (با یه فایل cookies.txt)!"
         elif "Video unavailable" in err or "removed" in err.lower():
             msg = "❌ این ویدیو پاک شده یا در دسترس نیست!"
         elif "ffmpeg" in err.lower() or "ffprobe" in err.lower():
@@ -1528,6 +1596,16 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         doc = update.message.document
         if not doc: return
         fname = doc.file_name or "file"
+        # 🍪 اگه فایل cookies.txt بود، اسکن نکن! ذخیره‌اش کن برای یوتیوب!
+        if fname.lower() in ("cookies.txt","cookie.txt","youtube_cookies.txt"):
+            await update.message.reply_text("🍪 فایل کوکی رو گرفتم! دارم ذخیره‌اش می‌کنم برای یوتیوب...")
+            file = await context.bot.get_file(doc.file_id)
+            await file.download_to_drive("cookies.txt")
+            try: await file.download_to_drive("/tmp/cookies.txt")
+            except: pass
+            sz = os.path.getsize("cookies.txt") if os.path.exists("cookies.txt") else 0
+            await update.message.reply_text(f"✅ کوکی ذخیره شد! ({sz} بایت)\n\nحالا دوباره همون لینک یوتیوب رو بفرست و بزن MP3 320!\nاین بار باید دانلود بشه! 🎉", reply_markup=get_keyboard())
+            return
         await update.message.reply_text(f"📁 فایل {fname} رو گرفتم! دارم با VirusTotal اسکن میکنم... 🔍🦠")
         file = await context.bot.get_file(doc.file_id)
         path = f"scan_{fname}"
