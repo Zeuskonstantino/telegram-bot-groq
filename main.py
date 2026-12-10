@@ -967,30 +967,75 @@ def analyze_vpn_configs(text):
     return "\n".join(lines)
 
 def ocr_image_bytes(img_bytes):
-    # خوندن متن عکس با RapidOCR (برای اسکرین‌شات فیلترشکن)
     try:
-        import io as _io
+        import io as _io, numpy as _np
         from PIL import Image as _PIL
         from rapidocr_onnxruntime import RapidOCR as _ROCR
         img = _PIL.open(_io.BytesIO(img_bytes))
         if img.mode != 'RGB': img = img.convert('RGB')
-        # کوچیک کن تا سریع‌تر بشه
         w, h = img.size
-        if max(w, h) > 1600:
+        if max(w, h) < 1200:
             r = 1600 / max(w, h)
+            img = img.resize((int(w*r), int(h*r)), _PIL.LANCZOS)
+        elif max(w, h) > 2200:
+            r = 2200 / max(w, h)
             img = img.resize((int(w*r), int(h*r)))
-        buf = _io.BytesIO(); img.save(buf, format='JPEG', quality=85)
+        arr = _np.array(img)
         engine = RapidOCR()
-        result, _ = engine(buf.getvalue())
+        result, _ = engine(arr)
         if not result: return ''
         texts = []
         for item in result:
-            try: texts.append(item[1])
+            try:
+                if len(item) >= 2 and item[1]: texts.append(str(item[1]))
             except Exception: pass
-        return '\n'.join(texts)
+        return chr(10).join(texts)
     except Exception as e:
         print(f"OCR error: {e}")
         return ''
+
+def vision_describe_image(img_bytes):
+    try:
+        import base64 as _b, requests as _rq
+        key = os.getenv("GROQ_API_KEY")
+        if not key: return ''
+        try:
+            import io as _io
+            from PIL import Image as _PIL
+            im = _PIL.open(_io.BytesIO(img_bytes))
+            if im.mode != 'RGB': im = im.convert('RGB')
+            w, h = im.size
+            if max(w, h) > 1200:
+                r = 1200 / max(w, h); im = im.resize((int(w*r), int(h*r)))
+            buf = _io.BytesIO(); im.save(buf, format='JPEG', quality=80)
+            b64 = _b.b64encode(buf.getvalue()).decode()
+        except Exception:
+            b64 = _b.b64encode(img_bytes).decode()
+        r = _rq.post("https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}, json={"model": "meta-llama/llama-4-scout-17b-16e-instruct", "max_tokens": 1200, "messages": [{"role": "user", "content": [{"type": "text", "text": "This is a screenshot of a VPN / proxy app. What app is it? Is it Connected or Disconnected? List all visible buttons, menus, fields and settings, and transcribe all visible text."}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}]}, timeout=60)
+        if r.status_code != 200:
+            print(f"Vision error: {r.status_code}")
+            return ''
+        return (r.json().get("choices", [{}])[0].get("message", {}).get("content", "") or "").strip()
+    except Exception as e:
+        print(f"Vision error: {e}")
+        return ''
+
+APP_KNOWLEDGE = {
+    "usque": "Usque - VPN desktop client (Windows/Mac) based on sing-box. Supports VLESS, VMess, Trojan, Hysteria2, TUIC, Shadowsocks, WireGuard, WARP. Left menu: Home (main + Connect button), Profiles (configs/subscriptions), Proxy (outbound selection / Chain proxy), Settings. Home: big Connect button = connect/disconnect. Right side: TUN (capture traffic from all apps), System proxy (for browsers), Chain proxy (e.g. WARP via WireGuard), Local proxies: HTTP on 127.0.0.1:8080 and SOCKS5 on 127.0.0.1:1080. If Disconnected: go to Profiles, pick a config, back to Home, press Connect.",
+    "v2rayng": "V2rayNG - Android client for VLESS/VMess/Trojan. + button = add config (Import from Clipboard / Scan QR). Rocket button = connect.",
+    "nekobox": "NekoBox - Android client based on sing-box. Like V2rayNG but also Hysteria2 and TUIC. + = add, Play = connect.",
+    "hiddify": "Hiddify - simple client. + = add link/subscription, big center button = connect.",
+    "streisand": "Streisand - iOS client. + = add config/subscription, Connect = connect.",
+    "tor": "Tor Browser. Settings > Connection > Bridges = add bridges. Connect = connect to Tor.",
+    "wireguard": "WireGuard. + = add tunnel (Scan QR / Import file). Toggle = on/off.",
+    "openvpn": "OpenVPN Connect. + = add profile (.ovpn), toggle = connect.",
+}
+def app_knowledge_for(text):
+    low = (text or '').lower()
+    for k, v in APP_KNOWLEDGE.items():
+        if k in low: return v
+    return ''
+
 async def process_text(text, update, context):
     try:
         # کانفیگ VPN رو اول از همه چک کن! (چون IP و عدد دارن و نباید با قیمت ارز قاطی بشن!)
@@ -1288,6 +1333,10 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # QR نبود؟ شاید اسکرین‌شات فیلترشکنه! متن عکس رو بخون و تحلیل کن!
             await update.message.reply_text("QR پیدا نکردم! دارم متن عکس رو می‌خونم (OCR)... 📝🔍")
             ocr_text = ocr_image_bytes(img_bytes)
+            if not ocr_text or len(ocr_text.strip()) < 20:
+                await update.message.reply_text("OCR چیزی نخوند! دارم خود عکس رو با هوش بینایی می‌بینم...")
+                _vis = vision_describe_image(img_bytes)
+                if _vis: ocr_text = _vis
             if ocr_text:
                 # اگه توی عکس کانفیگ / پل تور بود، تحلیل کن
                 if any(k in ocr_text.lower() for k in ['vless', 'vmess', 'trojan', 'obfs4', 'shadowsocks', 'hysteria', 'wireguard', 'socks', 'proxy', 'فیلترشکن', 'v2ray', 'nekobox', 'hiddify']):
@@ -1303,7 +1352,10 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 # وگرنه با هوش مصنوعی، ساختار برنامه رو توضیح بده
                 caption = (update.message.caption or '')
                 try:
-                    msgs = [{"role": "system", "content": VPN_EXPERT_PROMPT}, {"role": "user", "content": f"متن خونده‌شده از عکس (OCR):\n{ocr_text[:3000]}\n\nتوضیح کاربر (کپشن عکس): {caption}\n\nاین عکس از چه برنامه فیلترشکن / پروکسی‌ایه؟ ساختار داخلیش چیه؟ قدم به قدم بگو کجا چی رو بزنه تا وصل بشه. اگه مطمئن نیستی بگو مطمئن نیستم."}]
+                    _know = app_knowledge_for(ocr_text + ' ' + caption)
+                    _know_txt = ''
+                    if _know: _know_txt = ' [اطلاعات قطعی برنامه]: ' + _know
+                    msgs = [{"role": "system", "content": VPN_EXPERT_PROMPT}, {"role": "user", "content": f"متن خونده‌شده از عکس (OCR):\n{ocr_text[:3000]}\n\nتوضیح کاربر (کپشن عکس): {caption}{_know_txt}\n\nاین عکس از چه برنامه فیلترشکن / پروکسی‌ایه؟ ساختار داخلیش چیه؟ قدم به قدم بگو کجا چی رو بزنه تا وصل بشه. اگه مطمئن نیستی بگو مطمئن نیستم."}]
                     resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=msgs)
                     await send_long(update.message, f"📱 تحلیل عکس:\n\n📝 متنی که از عکس خوندم:\n{ocr_text[:800]}\n\n---\n\n{resp.choices[0].message.content}", reply_markup=get_keyboard())
                     return
