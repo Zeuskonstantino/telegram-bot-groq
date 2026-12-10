@@ -1257,25 +1257,55 @@ def _run_ytdlp(url: str, mode: str, outdir: str):
     import yt_dlp
     uid = _uuid.uuid4().hex[:8]
     base = os.path.join(outdir, uid)
-    if mode == "dl_mp3":
-        opts = {"format": "bestaudio/best", "outtmpl": base + ".%(ext)s",
-                "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "320"}],
-                "quiet": True, "no_warnings": True, "noplaylist": True, "max_filesize": 500*1024*1024}
+    is_yt = "youtube.com" in url or "youtu.be" in url
+    # برای یوتیوب: 3 تا تلاش با کلاینت‌های مختلف - اینجوری "Sign in to confirm you're not a bot" دور زده میشه!
+    # اندروید و iOS معمولاً کوکی نمی‌خوان!
+    if is_yt:
+        attempts = [
+            {"player_client": ["android"], "player_skip": ["webpage","configs"]},
+            {"player_client": ["ios"], "player_skip": ["webpage","configs"]},
+            {"player_client": ["web","android","ios"]},
+            {"player_client": ["android_music"], "player_skip": ["webpage"]},
+        ]
     else:
-        h = "1080" if mode == "dl_1080" else "1440"
-        opts = {"format": f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best",
-                "outtmpl": base + ".%(ext)s", "merge_output_format": "mp4",
-                "quiet": True, "no_warnings": True, "noplaylist": True, "max_filesize": 500*1024*1024}
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        title = (info or {}).get("title", "media") or "media"
-    # پیدا کردن فایل خروجی
-    cands = _glob.glob(base + ".*")
-    if not cands:
-        raise RuntimeError("فایل دانلود نشد!")
-    # MP3 رو ترجیح بده، وگرنه بزرگترین فایل
-    cands.sort(key=lambda x: (x.endswith(".mp3"), os.path.getsize(x)), reverse=True)
-    return cands[0], title
+        attempts = [{}]
+    last_err = None
+    for ai, ext_args in enumerate(attempts):
+        try:
+            if mode == "dl_mp3":
+                opts = {"format": "bestaudio/best", "outtmpl": base + ".%(ext)s",
+                        "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "320"}],
+                        "quiet": True, "no_warnings": True, "noplaylist": True, "max_filesize": 500*1024*1024,
+                        "http_headers": {"User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"},
+                        "extractor_args": {"youtube": ext_args} if is_yt else {}}
+            else:
+                h = "1080" if mode == "dl_1080" else "1440"
+                opts = {"format": f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best",
+                        "outtmpl": base + ".%(ext)s", "merge_output_format": "mp4",
+                        "quiet": True, "no_warnings": True, "noplaylist": True, "max_filesize": 500*1024*1024,
+                        "http_headers": {"User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"},
+                        "extractor_args": {"youtube": ext_args} if is_yt else {}}
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                title = (info or {}).get("title", "media") or "media"
+            cands = _glob.glob(base + ".*")
+            if not cands:
+                raise RuntimeError("فایل دانلود نشد!")
+            cands.sort(key=lambda x: (x.endswith(".mp3"), os.path.getsize(x)), reverse=True)
+            return cands[0], title
+        except Exception as e:
+            last_err = e
+            print(f"yt-dlp attempt {ai+1}/{len(attempts)} failed: {e}")
+            # فایل‌های ناقص رو پاک کن تا تلاش بعدی تمیز باشه
+            for f in _glob.glob(base + ".*"):
+                try: os.remove(f)
+                except: pass
+            # اگه خطا "Sign in / not a bot" بود، برو تلاش بعدی - اگه آخرین تلاش بود، خطا رو بده بالا
+            if ai < len(attempts)-1:
+                continue
+            raise last_err
+    raise last_err or RuntimeError("دانلود نشد!")
+
 async def handle_media_download(update, context, mode: str):
     q = update.callback_query
     url = context.user_data.get("last_media_url")
@@ -1307,6 +1337,8 @@ async def handle_media_download(update, context, mode: str):
         err = str(e)
         if "Private" in err or "Login required" in err or "login" in err.lower():
             msg = "❌ این پست خصوصیه یا نیاز به لاگین داره!\nپیج‌های عمومی رو بفرست، اونا اوکی‌ان!"
+        elif "Sign in to confirm" in err or "not a bot" in err or "cookies" in err.lower():
+            msg = "❌ یوتیوب گفت: مطمئن نیستم ربات نیستی! (IP رندر رو بلاک کرده!)\n\n💡 راه‌حل:\n1️⃣ 5 دقیقه صبر کن، دوباره همون لینک رو بفرست (گاهی خودش درست میشه!)\n2️⃣ یه لینک دیگه از همون آهنگ بفرست!\n3️⃣ اگه بازم نشد، بگو کوکی یوتیوب رو به ربات اضافه کنم (با یه فایل cookies.txt)!"
         elif "Video unavailable" in err or "removed" in err.lower():
             msg = "❌ این ویدیو پاک شده یا در دسترس نیست!"
         elif "ffmpeg" in err.lower() or "ffprobe" in err.lower():
