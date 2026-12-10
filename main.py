@@ -1028,7 +1028,7 @@ def vision_describe_image(img_bytes):
         # مدل‌های بینایی زنده گروک (آذر 1405 / دسامبر 2026 - طبق صفحه deprecation گروک): qwen3.8-27b مدل بینایی فعلی هست. llama-4-scout (مرده 2026-07-17)، llama-4-maverick (مرده 2026-03-09)، llama-3.2-vision (مرده 2025-04-14)، qwen3.6-27b (مرده 2026-09-14) رو حذف کردم!
         for model in ["qwen/qwen3.8-27b", "qwen/qwen3.6-27b"]:
             try:
-                r = _rq.post("https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}, json={"model": model, "max_tokens": 1000, "messages": [{"role": "user", "content": [{"type": "text", "text": "STEP 1 - Read the app name from the WINDOW TITLE BAR at the very top-left of the window (e.g. Usque, V2rayNG, NekoBox, Hiddify). That title IS the app name - do NOT guess another app. STEP 2 - Is it Connected or Disconnected? STEP 3 - List all visible buttons, menus, fields and settings, and transcribe all visible text. IMPORTANT: If the left menu is Home / Profiles / Proxy / Settings AND the right panel has TUN + System proxy + Chain proxy + Local proxies 127.0.0.1:8080 and 127.0.0.1:1080, the app is Usque, NOT v2rayN - even if the UI looks similar. Never call Usque v2rayN."}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}]}, timeout=50)
+                r = _rq.post("https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}, json={"model": model, "max_tokens": 1000, "messages": [{"role": "user", "content": [{"type": "text", "text": "STEP 1 - Read the app name from the WINDOW TITLE BAR at the very top-left of the window (e.g. Usque, V2rayNG, NekoBox, Hiddify). That title IS the app name - do NOT guess another app. STEP 2 - Is it Connected or Disconnected? STEP 3 - List all visible buttons, menus, fields and settings, and transcribe all visible text. IMPORTANT: If the left menu is Home / Profiles / Proxy / Settings AND the right panel has TUN + System proxy + Chain proxy + Local proxies 127.0.0.1:8080 and 127.0.0.1:1080, the app is Usque, NOT v2rayN - even if the UI looks similar. Never call Usque v2rayN."}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]}]}, timeout=90)
                 if r.status_code == 200:
                     txt = (r.json().get("choices", [{}])[0].get("message", {}).get("content", "") or "").strip()
                     if txt: return txt, ""
@@ -1371,6 +1371,10 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if not ocr_text or len(ocr_text.strip()) < 20:
                 await update.message.reply_text("OCR چیزی نخوند! دارم خود عکس رو با هوش بینایی می‌بینم...")
                 _vis, _verr = vision_describe_image(img_bytes)
+                if not _vis:
+                    await update.message.reply_text("بینایی بار اول جواب نداد (سرور سرد بود)! یه بار دیگه امتحان می‌کنم... 🔄")
+                    await asyncio.sleep(2)
+                    _vis, _verr = vision_describe_image(img_bytes)
                 if _vis: ocr_text = _vis
                 else: _vision_err = _verr
             if ocr_text:
