@@ -1219,8 +1219,118 @@ async def process_text(text, update, context):
         else:
             await update.message.reply_text(f"خطا: {e}")
 
+
+# ===== دانلودر مدیا (یوتیوب / اینستا / تیک‌تاک) - نسخه 1506 =====
+import subprocess, glob as _glob, uuid as _uuid
+# 1507: همه سایت‌ها - نه فقط یوتیوب/اینستا! yt-dlp از 1000+ سایت پشتیبانی می‌کنه
+ANY_URL_RE = re.compile(r'https?://[^\s]+', re.I)
+# سایت‌های ویدیویی/صوتی معروف - اینا همیشه مدیا هستن
+MEDIA_DOMAINS = ("youtube.com","youtu.be","instagram.com","facebook.com","fb.watch","fb.gg","tiktok.com","vm.tiktok.com","twitter.com","x.com","twitch.tv","vimeo.com","dailymotion.com","reddit.com","pinterest.","soundcloud.com","vk.com","ok.ru","telegram.org","t.me","aparat.com","youtube-nocookie.com","bilibili.com","twitch.com","streamable.com","rutube.ru","yandex.ru/video","spotify.com","mixcloud.com")
+# اگه این کلمه‌ها توی پیام باشه، لینک مدیا نیست - کار دیگه‌ست (VPN، تحلیل، QR، اسکن...)
+NON_MEDIA_KEYWORDS = ("vpn","وی‌پی‌ان","فیلترشکن","تحلیل","qr","اسکن","scan","قیمت","ارز","دلار","خبر","ویروس","virustotal","بساز","ترجمه","خلاصه","ادامه")
+def is_media_url(text: str):
+    if not text: return None
+    low = text.lower()
+    # دستور / کامند = مدیا نیست
+    if text.strip().startswith("/"): return None
+    if any(k in low for k in NON_MEDIA_KEYWORDS): return None
+    m = ANY_URL_RE.search(text)
+    if not m: return None
+    url = m.group(0).strip().rstrip(".,)]}")
+    host = url.lower()
+    # 1) اگه دامنه‌اش مدیا باشه -> حتماً مدیاست (حتی اگه توی جمله باشه)
+    if any(d in host for d in MEDIA_DOMAINS): return url
+    # 2) اگه کل پیام فقط یه لینکه (فوروارد شده یا کپی شده) -> امتحانش کن با yt-dlp
+    #    اگه سایت ویدیو نداشت، دانلودر خودش میگه "ویدیو نداشت" و برمی‌گردیم به چت
+    stripped = text.strip()
+    if stripped == url or stripped == url + "\n" or len(stripped.split()) == 1:
+        return url
+    # 3) فوروارد: تلگرام متن فوروارد رو هم با همین متن می‌فرسته، پس حالت 2 کافیه
+    return None
+def media_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🎵 MP3 320 - دانلود صدا", callback_data="dl_mp3")],
+        [InlineKeyboardButton("🎬 Video 1080 - تماشا + دانلود", callback_data="dl_1080")],
+        [InlineKeyboardButton("🎬 Video 1440 - تماشا + دانلود", callback_data="dl_1440")],
+    ])
+def _run_ytdlp(url: str, mode: str, outdir: str):
+    import yt_dlp
+    uid = _uuid.uuid4().hex[:8]
+    base = os.path.join(outdir, uid)
+    if mode == "dl_mp3":
+        opts = {"format": "bestaudio/best", "outtmpl": base + ".%(ext)s",
+                "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "320"}],
+                "quiet": True, "no_warnings": True, "noplaylist": True, "max_filesize": 500*1024*1024}
+    else:
+        h = "1080" if mode == "dl_1080" else "1440"
+        opts = {"format": f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best",
+                "outtmpl": base + ".%(ext)s", "merge_output_format": "mp4",
+                "quiet": True, "no_warnings": True, "noplaylist": True, "max_filesize": 500*1024*1024}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+        title = (info or {}).get("title", "media") or "media"
+    # پیدا کردن فایل خروجی
+    cands = _glob.glob(base + ".*")
+    if not cands:
+        raise RuntimeError("فایل دانلود نشد!")
+    # MP3 رو ترجیح بده، وگرنه بزرگترین فایل
+    cands.sort(key=lambda x: (x.endswith(".mp3"), os.path.getsize(x)), reverse=True)
+    return cands[0], title
+async def handle_media_download(update, context, mode: str):
+    q = update.callback_query
+    url = context.user_data.get("last_media_url")
+    if not url:
+        await q.edit_message_text("❌ لینک پیدا نشد! دوباره لینک رو بفرست."); return
+    label = {"dl_mp3": "🎵 MP3 320", "dl_1080": "🎬 Video 1080", "dl_1440": "🎬 Video 1440"}[mode]
+    try: await q.edit_message_text(f"⏳ دارم دانلود می‌کنم... {label}\n🔗 {url}\n\n(ممکنه ۳۰ ثانیه تا ۲ دقیقه طول بکشه، صبر کن!)")
+    except: pass
+    import tempfile
+    tmpdir = tempfile.mkdtemp(prefix="media_")
+    try:
+        loop = asyncio.get_running_loop()
+        fpath, title = await loop.run_in_executor(None, _run_ytdlp, url, mode, tmpdir)
+        size = os.path.getsize(fpath)
+        size_mb = size / 1024 / 1024
+        safe_title = re.sub(r'[^\w\s\-\.]', '', title)[:80] or "media"
+        if size_mb > 49.5:
+            await q.message.reply_text(f"⚠️ فایل خیلی بزرگه: {size_mb:.1f} مگ!\nتلگرام بیشتر از ۵۰ مگ نمی‌فرسته!\n\n💡 راه‌حل:\n• برای ویدیوهای طولانی، MP3 320 رو بزن (خیلی کوچیک‌تره!)\n• یا 1080 رو به جای 1440 امتحان کن!\n\n🏷 {safe_title}")
+            return
+        cap = f"✅ آماده‌ست استاد!\n\n🏷 {safe_title}\n{label} | 📦 {size_mb:.1f} مگ\n\n👀 برای تماشا: روی Play بزن!\n⬇️ برای دانلود: روی ۳ نقطه → Save بزن!"
+        # ارسال: ویدیو = قابل تماشا + دانلود، صدا = قابل گوش دادن + دانلود
+        with open(fpath, "rb") as f:
+            if mode == "dl_mp3":
+                await q.message.reply_audio(audio=f, caption=cap, title=safe_title, performer="Shahrokh Bot")
+            else:
+                await q.message.reply_video(video=f, caption=cap, supports_streaming=True)
+        await q.message.reply_text("✅ فرستادم! هم می‌تونی تماشا / گوش کنی، هم دانلود کنی! 🎉", reply_markup=get_keyboard())
+    except Exception as e:
+        err = str(e)
+        if "Private" in err or "Login required" in err or "login" in err.lower():
+            msg = "❌ این پست خصوصیه یا نیاز به لاگین داره!\nپیج‌های عمومی رو بفرست، اونا اوکی‌ان!"
+        elif "Video unavailable" in err or "removed" in err.lower():
+            msg = "❌ این ویدیو پاک شده یا در دسترس نیست!"
+        elif "ffmpeg" in err.lower() or "ffprobe" in err.lower():
+            msg = "❌ تبدیل MP3 نیاز به ffmpeg داره که روی رندر نصب نیست! دوباره 1080 رو امتحان کن، یا بگو نصبش کنم!"
+        elif "Unsupported URL" in err or "No video" in err or "Unable to extract" in err:
+            msg = "❌ این لینک ویدیو / صدا نداشت!\n\nاین سایت توی لیست yt-dlp نبود یا فقط عکس/متن بود!\n💡 لینک ویدیو (یوتیوب، اینستا، فیسبوک، تیک‌تاک، آپارات، توییتر، توییچ، ویمو و ...) رو بفرست!"
+        else:
+            msg = f"❌ دانلود نشد!\nخطا: {err[:400]}\n\n💡 دوباره امتحان کن، یا یه لینک دیگه بفرست!"
+        try: await q.message.reply_text(msg, reply_markup=get_keyboard())
+        except: await q.edit_message_text(msg)
+    finally:
+        try:
+            import shutil as _sh; _sh.rmtree(tmpdir, ignore_errors=True)
+        except: pass
+
+
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ALLOWED_USER_ID: return
+    _txt = (update.message.text or "") + " " + (update.message.caption or "")
+    _media = is_media_url(_txt)
+    if _media:
+        context.user_data["last_media_url"] = _media
+        await update.message.reply_text(f"🔗 لینک رو گرفتم!\n\n{_media}\n\nچی می‌خوای استاد؟ 👇\n🎵 MP3 320 = فقط صدا (بهترین کیفیت)\n🎬 1080 / 1440 = ویدیو (تماشا + دانلود داخل همین ربات!)", reply_markup=media_keyboard())
+        return
     await process_text(update.message.text, update, context)
 
 async def voice_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1305,6 +1415,8 @@ async def media_file_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def button_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
     if q.from_user.id != ALLOWED_USER_ID: return
+    if q.data in ("dl_mp3", "dl_1080", "dl_1440"):
+        await handle_media_download(update, context, q.data); return
     if q.data == "clear":
         context.user_data["history"] = []
         await q.edit_message_text("🧹 حافظه پاک شد!"); return
