@@ -2464,73 +2464,65 @@ def _one_source(args):
         print(f"pic source {name} FAILED: {e}")
         return []
 def _fetch_pic_urls_fast(qtxt):
-    import requests as _rq, re as _re
-    H={"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
+    import requests as _rq, re as _re, urllib.parse as _up2
+    H={"User-Agent":"ShahrokhBot/1.0 (Telegram bot; contact: bot owner)","Accept":"application/json, text/html"}
     def _openverse():
-        r=_rq.get("https://api.openverse.org/v1/images/", params={"q":qtxt,"page_size":20}, headers=H, timeout=8)
         out=[]
-        for _pg in [1,2,3]:
-            try:
-                rr=_rq.get("https://api.openverse.org/v1/images/", params={"q":qtxt,"page_size":50,"page":_pg}, headers=H, timeout=8)
-                out.extend([x.get("url") for x in rr.json().get("results",[]) if x.get("url")])
-            except Exception: pass
-        return out[:120]
+        try:
+            for _pg in [1,2]:
+                try:
+                    rr=_rq.get("https://api.openverse.org/v1/images/", params={"q":qtxt,"page_size":50,"page":_pg}, headers=H, timeout=12)
+                    if rr.status_code!=200: continue
+                    for x in rr.json().get("results",[]) or []:
+                        u=x.get("url") or x.get("foreign_landing_url")
+                        if u and u.startswith("http"): out.append(u)
+                except Exception as e: print(f"openverse pg{_pg} fail: {e}")
+        except Exception as e: print(f"openverse fail: {e}")
+        return out
     def _wiki():
-        r=_rq.get("https://commons.wikimedia.org/w/api.php", params={"action":"query","format":"json","generator":"search","gsrsearch":qtxt,"gsrnamespace":6,"gsrlimit":15,"prop":"imageinfo","iiprop":"url"}, headers=H, timeout=8)
-        return [p.get("imageinfo",[{}])[0].get("url") for p in (r.json().get("query",{}).get("pages",{}) or {}).values() if p.get("imageinfo")]
+        out=[]
+        # روش 1: generator=search
+        try:
+            r=_rq.get("https://commons.wikimedia.org/w/api.php", params={"action":"query","format":"json","generator":"search","gsrsearch":qtxt+" filetype:bitmap","gsrnamespace":6,"gsrlimit":50,"prop":"imageinfo","iiprop":"url|size|mime","iiurlwidth":1200}, headers=H, timeout=12)
+            if r.status_code==200:
+                for p in (r.json().get("query",{}).get("pages",{}) or {}).values():
+                    ii=(p.get("imageinfo") or [{}])[0]
+                    u=ii.get("thumburl") or ii.get("url")
+                    if u: out.append(u)
+        except Exception as e: print(f"wiki gen fail: {e}")
+        # روش 2: list=search - اگه روش 1 کم بود
+        if len(out)<10:
+            try:
+                r=_rq.get("https://commons.wikimedia.org/w/api.php", params={"action":"query","format":"json","list":"search","srsearch":qtxt,"srnamespace":6,"srlimit":50}, headers=H, timeout=12)
+                titles=[x.get("title") for x in (r.json().get("query",{}).get("search",[]) or []) if x.get("title")]
+                for t in titles[:30]:
+                    out.append("https://commons.wikimedia.org/wiki/Special:FilePath/"+_up2.quote(t.replace("File:",""))+"?width=1200")
+            except Exception as e: print(f"wiki list fail: {e}")
+        return out
     def _bing():
         out=[]
-        for _f in [0,35,70,105]:
-            try:
-                r=_rq.get("https://www.bing.com/images/search", params={"q":qtxt,"first":_f,"count":35}, headers=H, timeout=8)
-                out.extend(_re.findall(r'"murl":"(https?://[^"]+)"', r.text))
-            except Exception: pass
-        return out[:120]
-    def _pexels():
         try:
-            r=_rq.get("https://www.pexels.com/search/"+_up.quote(qtxt)+"/", headers=H, timeout=8)
-            return _re.findall(r'"src":"(https://images\.pexels\.com/photos/[^"]+)"', r.text)[:60]
-        except Exception: return []
-    def _unsplash():
-        try:
-            r=_rq.get("https://unsplash.com/s/photos/"+_up.quote(qtxt), headers=H, timeout=8)
-            return _re.findall(r'"raw":"(https://images\.unsplash\.com/[^"]+)"', r.text)[:60]
-        except Exception: return []
-    def _pixabay():
-        try:
-            r=_rq.get("https://pixabay.com/images/search/"+_up.quote(qtxt)+"/", headers=H, timeout=8)
-            return _re.findall(r'"largeImageURL":"(https?://[^"]+)"', r.text)[:60]
-        except Exception: return []
-    def _flickr():
-        try:
-            r=_rq.get("https://www.flickr.com/search/", params={"text":qtxt}, headers=H, timeout=8)
-            return _re.findall(r'"url_m":"(https?://[^"]+)"', r.text)[:60]
-        except Exception: return []
-    def _ddg():
-        s=_rq.get("https://duckduckgo.com/", headers=H, timeout=8)
-        vqd=_re.search(r'vqd=([0-9-]+)', s.text)
-        if not vqd: return []
-        r=_rq.get("https://duckduckgo.com/i.js", params={"l":"wt-wt","o":"json","q":qtxt,"vqd":vqd.group(1)}, headers={**H,"Referer":"https://duckduckgo.com/"}, timeout=8)
-        return [x.get("image") for x in r.json().get("results",[]) if x.get("image")]
-    def _yandex():
-        r=_rq.get("https://yandex.com/images/search", params={"text":qtxt}, headers=H, timeout=8)
-        return _re.findall(r'"url":"(https?://[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"', r.text)[:40]
-    def _google():
-        r=_rq.get("https://www.google.com/search", params={"tbm":"isch","q":qtxt}, headers=H, timeout=8)
-        return _re.findall(r'"ou":"(https?://[^"]+)"', r.text)[:40]
-    def _yahoo():
-        r=_rq.get("https://images.search.yahoo.com/search/images", params={"p":qtxt}, headers=H, timeout=8)
-        return _re.findall(r'"imgurl":"(https?://[^"]+)"', r.text)[:40]
-    # موازی + تایم‌اوت کلی 20 ثانیه، نه پشت سر هم 7×20=140 ثانیه!
-    with _cf.ThreadPoolExecutor(max_workers=11) as ex:
-        results=list(ex.map(_one_source, [("openverse",_openverse),("wiki",_wiki),("bing",_bing),("ddg",_ddg),("yandex",_yandex),("google",_google),("yahoo",_yahoo),("pexels",_pexels),("unsplash",_unsplash),("pixabay",_pixabay),("flickr",_flickr)]))
+            r=_rq.get("https://www.bing.com/images/search", params={"q":qtxt,"count":35}, headers={"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120 Safari/537.36"}, timeout=12)
+            out.extend(_re.findall(r'"murl":"(https?://[^"]+)"', r.text))
+        except Exception as e: print(f"bing fail: {e}")
+        return out[:50]
+    # فقط 3 منبع مطمئن، موازی - نه 11 تا که رندر رو خفه کنه!
+    import concurrent.futures as _cf2
+    with _cf2.ThreadPoolExecutor(max_workers=3) as ex:
+        futs={ex.submit(fn):name for name,fn in [("openverse",_openverse),("wiki",_wiki),("bing",_bing)]}
+        results={}
+        for fut in _cf2.as_completed(futs, timeout=25):
+            name=futs[fut]
+            try: results[name]=fut.result() or []
+            except Exception as e: print(f"pic source {name} FAILED: {e}"); results[name]=[]
+            print(f"pic source {name}: {len(results[name])} urls")
     urls=[]; seen=set()
-    for lst in results:
-        for u in lst:
+    for name in ["openverse","wiki","bing"]:
+        for u in results.get(name,[]):
             if u and u.startswith("http") and u not in seen:
                 seen.add(u); urls.append(u)
     print(f"pic total urls: {len(urls)}")
-    return urls[:200]
+    return urls[:150]
 
 async def _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt=10, typ="all"):
     import requests as _rq, io as _io, re as _re2
@@ -2538,9 +2530,9 @@ async def _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt=10, typ
     # --- جستجوی چندگانه برای تنوع پوزیشن (مدل/استودیو) ---
     queries=[qtxt]
     if typ=="model":
-        queries=[qtxt+" model modeling studio photoshoot", qtxt+" fashion model pose", qtxt+" studio portrait photoshoot", qtxt+" model full body pose", qtxt+" model close up portrait", qtxt+" photoshoot different poses"]
+        queries=[qtxt+" model studio photoshoot", qtxt+" fashion model pose"]
     elif typ=="portrait_both":
-        queries=[qtxt+" portrait single person", qtxt+" solo portrait", qtxt]
+        queries=[qtxt+" portrait", qtxt]
     elif typ=="portrait":
         queries=[qtxt+" portrait single", qtxt]
     urls=[]
@@ -2741,20 +2733,7 @@ if __name__ == "__main__":
     try:
         asyncio.set_event_loop(asyncio.new_event_loop())
     except: pass
-    # Keep-alive برای رندر: Web Service منتظر یه پورت HTTP می‌مونه، اگه نباشه Timed Out میده!
-    try:
-        import threading as _th, http.server as _hs, socketserver as _ss, os as _os2
-        _port = int(_os2.environ.get("PORT", 10000))
-        class _H(_hs.BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(200); self.send_header("Content-Type","text/plain"); self.end_headers(); self.wfile.write(b"Shahrokh Bot is alive!")
-            def log_message(self, *a): pass
-        _ss.TCPServer.allow_reuse_address = True
-        _srv = _ss.TCPServer(("0.0.0.0", _port), _H)
-        _th.Thread(target=_srv.serve_forever, daemon=True).start()
-        print(f"Keep-alive server on PORT {_port}")
-    except Exception as _e:
-        print(f"keep-alive failed (ignore): {_e}")
+    # (Keep-alive early already running at top - no second server here)
     # ===== شروع تمیز - بدون دستکاری event loop! (دستکاری loop باعث RuntimeWarning و فریز ربات میشد) =====
     async def _on_error(update, context):
         try:
