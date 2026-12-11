@@ -1602,6 +1602,23 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             _qq=_clean_q(_t[3:].strip().lstrip(":").strip())
             context.args=_qq.split() if _qq else []
             await pic_cmd(update, context); return
+        # --- اسم خالی = عکس! مثلا فقط بنویسی "nicole kidman" بدون /pic ---
+        import re as _re_name
+        _t_clean=_t.strip()
+        _words=_t_clean.split()
+        _block={"hello","hi","hey","سلام","خوبی","چطوری","مرسی","ممنون","باشه","ok","okay","how are","what is","who is","چیه","چیست","سلام استاد","good morning","good night","خداحافظ"}
+        _is_name = (
+            2<=len(_words)<=3
+            and len(_t_clean)>=3 and len(_t_clean)<=40
+            and "?" not in _t_clean and "؟" not in _t_clean and "/" not in _t_clean and "." not in _t_clean and "," not in _t_clean
+            and _t_clean.lower() not in _block
+            and all(_re_name.fullmatch(r"[A-Za-z\u0600-\u06FF\u200c\-\']+", w) for w in _words)
+            and not any(w.lower() in ("how","what","who","when","where","why","is","are","the","and","please","لطفا","چرا","چی","کی","کجا") for w in _words)
+        )
+        if _is_name:
+            # اگه فقط اسم سوژه بود، مستقیم برو سراغ انتخاب کیفیت عکس - بدون /pic!
+            context.args=_t_clean.split()
+            await pic_cmd(update, context); return
     except Exception as _e: print(f"search chat hook failed: {_e}")
     if update.effective_user.id != ALLOWED_USER_ID: return
     # اگه کاربر محتوای کوکی رو به صورت متن پیست کرد (نه فایل!)، ذخیره‌اش کن!
@@ -2294,7 +2311,7 @@ async def pic_cmd(update, context):
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
     q=_clean_q(" ".join(context.args) if context.args else "")
     if not q:
-        await update.message.reply_text("📷 عکس - Shahrokh\n\nبزن:\n/pic monica bellucci"); return
+        await update.message.reply_text("📷 عکس - Shahrokh\n\nفقط اسم رو بنویس! مثلا:\nnicole kidman\nیا بزن:\n/pic monica bellucci"); return
     context.user_data["pic_q"]=q
     kb=[
       [InlineKeyboardButton("💾 همه - از 1 تا 8 مگابایت ✅", callback_data="picmb:1-8")],
@@ -2302,7 +2319,7 @@ async def pic_cmd(update, context):
       [InlineKeyboardButton("💾 5 مگ", callback_data="picmb:5"), InlineKeyboardButton("💾 6 مگ", callback_data="picmb:6"), InlineKeyboardButton("💾 7 مگ", callback_data="picmb:7"), InlineKeyboardButton("💾 8 مگ", callback_data="picmb:8")],
       [InlineKeyboardButton("💾 فقط بزرگها - 5 تا 8 مگ", callback_data="picmb:5-8"), InlineKeyboardButton("💾 فقط کوچیکها - 1 تا 3 مگ", callback_data="picmb:1-3")],
     ]
-    await update.message.reply_text(f"📷 عکس: {q}\n\nکدوم کیفیت رو میخوای استاد؟\nکیفیت = حجم عکس!\nاز 1 مگابایت تا 8 مگابایت! بیشتر از 8 مگ نمیارم!\n🔢 تعداد: 10 تا 60 تا | 🧍 پرتره هم داره!\n🔍 از 7 منبع: Openverse + Wikimedia + Bing + DuckDuckGo + Yahoo + Yandex + Google 👇", reply_markup=InlineKeyboardMarkup(kb))
+    await update.message.reply_text(f"📷 عکس: {q}\n\nکدوم کیفیت رو میخوای استاد؟\nکیفیت = حجم عکس!\nاز 1 مگابایت تا 8 مگابایت! بیشتر از 8 مگ نمیارم!\n🔢 تعداد: 10 تا 60 تا | 🧍 پرتره هم داره!\n🔍 از 11 منبع: Openverse + Wikimedia + Bing + DuckDuckGo + Yahoo + Yandex + Google + Pexels + Unsplash + Pixabay + Flickr 👇", reply_markup=InlineKeyboardMarkup(kb))
 async def picmb_callback(update, context):
     qq=update.callback_query
     try: await qq.answer("انتخاب شد استاد ✅")
@@ -2312,7 +2329,7 @@ async def picmb_callback(update, context):
         filt=qq.data.split(":",1)[1]
         qtxt=_clean_q(context.user_data.get("pic_q",""))
         if not qtxt:
-            await qq.message.reply_text("❌ اسم عکس یادم رفت استاد!\nدوباره بزن:\n/pic monica bellucci"); return
+            await qq.message.reply_text("❌ اسم عکس یادم رفت استاد!\nدوباره فقط اسم رو بنویس! مثلا:\nnicole kidman\nیا بزن:\n/pic monica bellucci"); return
         if "-" in filt:
             lo,hi=map(float, filt.split("-",1)); label=f"از {lo:.0f} تا {hi:.0f} مگابایت"; target=(lo+hi)/2
         else:
@@ -2524,8 +2541,30 @@ async def _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt=10, typ
         await update.effective_message.reply_text(f"❌ هیچ منبعی جواب نداد استاد!\nدوباره بزن:\n/pic {qtxt}"); return
     # ===== اسکن موازی + بینایی (تشخیص چهره) =====
     def _scan_one(u):
-        import requests as _rq2, io as _io2, re as _re3
+        import requests as _rq2, io as _io2, re as _re3, struct as _st
         from PIL import Image as _PILImage2
+        def _dims_from_bytes(b):
+            # PNG IHDR
+            try:
+                if b[:8]==b'\x89PNG\r\n\x1a\n' and len(b)>=24:
+                    w=_st.unpack(">I", b[16:20])[0]; h=_st.unpack(">I", b[20:24])[0]; return w,h
+                if b[:2]==b'\xff\xd8':  # JPEG - پیدا کردن SOF
+                    i=2
+                    while i+9<len(b):
+                        if b[i]!=0xFF: break
+                        marker=b[i+1]
+                        if marker in (0xC0,0xC1,0xC2):
+                            h=_st.unpack(">H", b[i+5:i+7])[0]; w=_st.unpack(">H", b[i+7:i+9])[0]; return w,h
+                        if marker in (0xD8,0xD9,0x01) or 0xD0<=marker<=0xD7: i+=2; continue
+                        ln=_st.unpack(">H", b[i+2:i+4])[0]; i+=2+ln
+                if b[:4]==b'RIFF' and b[8:12]==b'WEBP':
+                    # WebP VP8X / VP8L / VP8
+                    if len(b)>=30 and b[12:16]==b'VP8X':
+                        w=1+_st.unpack("<I", b[24:27]+b'\x00')[0]; h=1+_st.unpack("<I", b[27:30]+b'\x00')[0]; return w,h
+                    if len(b)>=30 and b[12:16]==b'VP8 ':
+                        w=_st.unpack("<H", b[26:28])[0]&0x3FFF; h=_st.unpack("<H", b[28:30])[0]&0x3FFF; return w,h
+            except Exception: pass
+            return 0,0
         try:
             mb=None
             try:
@@ -2533,9 +2572,10 @@ async def _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt=10, typ
                 cl=h.headers.get("Content-Length") or h.headers.get("content-length")
                 if cl: mb=int(cl)/1024/1024
             except Exception: pass
-            w,hgt=0,0; faces=-1
+            w,hgt=0,0; faces=-1; data=b""
             try:
-                r=_rq2.get(u, headers={"User-Agent":"Mozilla/5.0","Range":"bytes=0-500000"}, timeout=6)
+                # اول دانلود جزئی 800K برای هدر سایز
+                r=_rq2.get(u, headers={"User-Agent":"Mozilla/5.0","Range":"bytes=0-800000"}, timeout=8)
                 if mb is None:
                     cr=r.headers.get("Content-Range") or ""
                     m=_re3.search(r"/(\d+)", cr)
@@ -2543,45 +2583,71 @@ async def _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt=10, typ
                     elif r.headers.get("Content-Length"):
                         try: mb=int(r.headers.get("Content-Length"))/1024/1024
                         except Exception: pass
-                if r.status_code in (200,206) and len(r.content)>10000:
-                    im=_PILImage2.open(_io2.BytesIO(r.content)); w,hgt=im.size
+                data=r.content if r.status_code in (200,206) else b""
+                if len(data)>1000:
+                    w,hgt=_dims_from_bytes(data)
+                    if w==0:
+                        # هدر کامل نبود - با PIL روی همون جزئی امتحان کن
+                        try:
+                            im=_PILImage2.open(_io2.BytesIO(data)); w,hgt=im.size
+                        except Exception: w,hgt=0,0
+                    if w==0:
+                        # آخرین راه: دانلود کامل تا 3 مگ برای سایز دقیق
+                        try:
+                            r2=_rq2.get(u, headers={"User-Agent":"Mozilla/5.0"}, timeout=10, stream=True)
+                            full=b""
+                            for chunk in r2.iter_content(65536):
+                                full+=chunk
+                                if len(full)>3000000: break
+                            if mb is None or mb==-1:
+                                try: mb=len(full)/1024/1024 if len(full)>100000 else mb
+                                except Exception: pass
+                            if len(full)>1000:
+                                w,hgt=_dims_from_bytes(full)
+                                if w==0:
+                                    try:
+                                        im=_PILImage2.open(_io2.BytesIO(full)); w,hgt=im.size
+                                    except Exception: pass
+                                data=full
+                        except Exception: pass
+                    # بینایی فقط اگه دیتا کامل بود
                     try:
                         import cv2 as _cv, numpy as _np
-                        arr=_np.frombuffer(r.content, dtype=_np.uint8)
+                        arr=_np.frombuffer(data, dtype=_np.uint8)
                         img=_cv.imdecode(arr, _cv.IMREAD_COLOR)
                         if img is not None:
-                            small=_cv.resize(img, (0,0), fx=0.5, fy=0.5)
+                            small=_cv.resize(img, (0,0), fx=0.4, fy=0.4)
                             gray=_cv.cvtColor(small, _cv.COLOR_BGR2GRAY)
                             cascade=_cv.CascadeClassifier(_cv.data.haarcascades+"haarcascade_frontalface_default.xml")
                             faces=len(cascade.detectMultiScale(gray, 1.1, 4))
                     except Exception: faces=-1
             except Exception: pass
             if w==0: return None
-            if w<500 or hgt<500: return None
+            if w<400 or hgt<400: return None
             if mb is None or mb<=0: mb=-1
             if mb!=-1 and mb>15: return None
             if typ=="portrait" and not (hgt>w*1.15): return None
             if typ=="2000x3000":
-                if not (1400<=w<=2800 and 2000<=hgt<=4000): return None
-                if not (0.50<=w/hgt<=0.85): return None
+                if not (1300<=w<=3000 and 1900<=hgt<=4200): return None
+                if not (0.48<=w/hgt<=0.88): return None
             if typ=="landscape" and not (w>hgt*1.15): return None
             if typ=="portrait_both":
                 ratio=max(w,hgt)/max(1,min(w,hgt))
-                if ratio>2.5: return None
+                if ratio>2.8: return None
                 if faces>2: return None
             if typ=="model":
                 ratio=max(w,hgt)/max(1,min(w,hgt))
-                if ratio>2.5: return None
+                if ratio>2.8: return None
                 if faces>3: return None
             return (u,mb,w,hgt,faces)
         except Exception: return None
     import concurrent.futures as _cf2
     items_raw=[]
     with _cf2.ThreadPoolExecutor(max_workers=20) as ex2:
-        for res in ex2.map(_scan_one, urls[:150]):
+        for res in ex2.map(_scan_one, urls[:200]):
             if res: items_raw.append(res)
     items=[(u,mb,w,h) for (u,mb,w,h,f) in items_raw]
-    print(f"pic VISION: scanned={len(urls[:150])} kept={len(items)}")
+    print(f"pic VISION: scanned={len(urls[:200])} kept={len(items)}")
     if not items and items_raw:
         items=[(u,mb,w,h) for (u,mb,w,h,f) in items_raw]
         print("pic FALLBACK relaxed")
@@ -2597,7 +2663,13 @@ async def _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt=10, typ
         await update.effective_message.reply_text(f"❌ با این فیلتر ({typ} / {label}) عکسی پیدا نشد استاد!\nیه بار با «همه» امتحان کن:\n/pic {qtxt}"); return
     # حجم نامشخص (-1) رو جزو نزدیک‌ها حساب کن، نه حذف!
     in_range=[x for x in items if x[1]==-1 or (lo<=x[1]<=hi)]
-    pool=in_range if in_range else items
+    pool=in_range if len(in_range)>=5 else items
+    # اگه in_range کم بود، با بقیه پرش کن تا به تعداد خواسته‌شده برسیم
+    if len(pool)<cnt and len(items)>len(pool):
+        _seen=set(id(x) for x in pool)
+        for _x in items:
+            if id(_x) not in _seen: pool.append(_x); _seen.add(id(_x))
+            if len(pool)>=cnt: break
     pool=sorted(pool, key=lambda x: abs((x[1] if x[1]!=-1 else target)-target))
     chosen=pool[:max(cnt,60)] if len(pool)>cnt else pool
     note=f"💾 {label} | 🖼️ {typ} | 📊 پیدا شده: {len(chosen)} عکس"
@@ -2614,7 +2686,7 @@ async def search_callback(update, context):
     elif qq.data=="google_help":
         kb=InlineKeyboardMarkup([[InlineKeyboardButton("🌐 باز کردن گوگل", url="https://www.google.com")]])
         await qq.message.reply_text("🌐 گوگل!", reply_markup=kb)
-    elif qq.data=="pic_help": await qq.message.reply_text("📷 عکس!\n\nبزن:\n/pic monica bellucci")
+    elif qq.data=="pic_help": await qq.message.reply_text("📷 عکس!\n\nفقط اسم رو بنویس! مثلا:\nnicole kidman\nیا بزن:\n/pic monica bellucci")
 # ============ END PIC FINAL ============
 
 app = Application.builder().token(TOKEN).build()
@@ -2678,6 +2750,20 @@ if __name__ == "__main__":
         except Exception: pass
     app.add_error_handler(_on_error)
     import time as _time2
+    # قبل از Polling، وبهوک قدیمی رو پاک کن + 15 ثانیه صبر کن تا ربات قدیمی بمیره!
+    try:
+        import asyncio as _aio3
+        async def _cleanup():
+            try:
+                from telegram import Bot as _Bot2
+                b=_Bot2(token=TOKEN)
+                await b.delete_webhook(drop_pending_updates=True)
+                print("webhook cleaned before polling")
+            except Exception as e: print(f"webhook cleanup: {e}")
+        _aio3.run(_cleanup())
+    except Exception: pass
+    import time as _sleep_mod; _sleep_mod.sleep(15)
+    print("starting polling - old instance should be dead now")
     for _attempt in range(5):
         try:
             app.run_polling(drop_pending_updates=True, allowed_updates=["message","callback_query"], close_loop=False)
