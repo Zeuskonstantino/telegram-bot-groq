@@ -2380,6 +2380,7 @@ async def piccount_callback(update, context):
           [InlineKeyboardButton("🌄 فقط افقی (Landscape)", callback_data="pictype:landscape")],
           [InlineKeyboardButton("🧍📐 عکس پرتره تکی - افقی و عمودی", callback_data="pictype:portrait_both")],
           [InlineKeyboardButton("💃📸 مدل و مدلینگ و استودیو - پوزیشن‌های مختلف", callback_data="pictype:model")],
+          [InlineKeyboardButton("🔀 خودکار - خودش متفاوت بیاره (بدون دکمه زدن!)", callback_data="pictype:auto")],
         ]
         await qq.message.reply_text(f"📷 {qtxt}\n💾 {label}\n🔢 تعداد: {cnt} تا\n\nچه نوع عکسی بیارم استاد؟ 👇\n🧍 پرتره = عکس تکی و عمودی سوژه", reply_markup=InlineKeyboardMarkup(kb))
     except Exception as e:
@@ -2390,7 +2391,14 @@ async def pictype_callback(update, context):
     except Exception: pass
     if update.effective_user.id != ALLOWED_USER_ID: return
     try:
-        typ=qq.data.split(":",1)[1]; context.user_data["pic_type"]=typ
+        typ=qq.data.split(":",1)[1]
+        # حالت خودکار: هر بار لیست رو قاطی می‌کنه تا عکس‌های متفاوت بیاد + خودش دسته‌ها رو پشت سر هم می‌فرسته
+        if typ=="auto":
+            import random as _rnd_auto; _rnd_auto.shuffle(context.user_data.get("pic_list",[])) if context.user_data.get("pic_list") else None
+            context.user_data["pic_auto"]=True; context.user_data["pic_type"]="all"; typ="all"
+        else:
+            context.user_data["pic_auto"]=False
+        context.user_data["pic_type"]=typ
         qtxt=context.user_data.get("pic_q",""); lo=context.user_data.get("pic_lo",1); hi=context.user_data.get("pic_hi",8); label=context.user_data.get("pic_label",""); target=context.user_data.get("pic_target",1); cnt=context.user_data.get("pic_count",10)
         type_name={"all":"همه","portrait":"فقط پرتره / تکی","2000x3000":"فقط 2000×3000","landscape":"فقط افقی","portrait_both":"پرتره تکی - افقی و عمودی","model":"مدل و مدلینگ و استودیو"}.get(typ,"همه")
         await qq.message.reply_text(f"📷 دارم عکسا رو میارم...\n{qtxt}\n💾 {label} | 🔢 {cnt} تا | 🖼️ {type_name}\nصبر کن استاد... (حداکثر 60 ثانیه)")
@@ -2430,7 +2438,8 @@ async def _pic_send_page(update, context, page):
     for j,(u,mb,w,h) in enumerate(batch, start+1):
         try:
             mb_txt = f"{mb:.2f} مگ" if mb!=-1 else "نامشخص"
-            await update.effective_message.reply_photo(photo=u, caption=f"📷 {qtxt} - عکس {j}\n💾 حجم: {mb_txt} | 📐 سایز: {w}×{h}")
+            _dl_kb=InlineKeyboardMarkup([[InlineKeyboardButton("⬇️ دانلود با کیفیت اصلی (فایل)", callback_data=f"picdl:{j-1}")]])
+            await update.effective_message.reply_photo(photo=u, caption=f"📷 {qtxt} - عکس {j}\n💾 حجم: {mb_txt} | 📐 سایز: {w}×{h}\n⬇️ برای دانلود با کیفیت اصلی، دکمه زیر رو بزن!", reply_markup=_dl_kb)
             sent+=1
         except Exception as e:
             print(f"send page {page} item {j} failed: {e}"); continue
@@ -2452,6 +2461,14 @@ async def _pic_send_page(update, context, page):
                 jumps.append(InlineKeyboardButton(txt, callback_data=f"picpage:goto{p}"))
         # 3 تا در هر ردیف
         for i in range(0,len(jumps),3): kb.append(jumps[i:i+3])
+    # حالت خودکار: بدون دکمه زدن، خودش دسته بعدی متفاوت رو میاره!
+    if context.user_data.get("pic_auto") and page<total_pages-1:
+        import asyncio as _aio_auto
+        await update.effective_message.reply_text(f"🔀 خودکار... دارم دسته {page+2} متفاوت رو میارم... ⏳")
+        await _aio_auto.sleep(3)
+        context.user_data["pic_page"]=page+1
+        await _pic_send_page(update, context, page+1)
+        return
     if kb:
         await update.effective_message.reply_text(f"📂 دسته {page+1} از {total_pages} رو دیدی استاد!\nمیخوای دسته بعدی رو ببینی؟ 👇", reply_markup=InlineKeyboardMarkup(kb))
 def _one_source(args):
@@ -2546,9 +2563,9 @@ async def _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt=10, typ
     for u in urls:
         if u not in seen: seen.add(u); uniq.append(u)
     urls=uniq
-    # برای مدل: قاطی کن تا پوزیشن‌ها مخلوط بشن
-    if typ=="model":
-        import random as _rnd; _rnd.seed(7); _rnd.shuffle(urls)
+    # خودکار + مدل: قاطی کن تا هر بار عکس‌های متفاوت بیاد (نه تکراری!)
+    if context.user_data.get("pic_auto") or typ=="model":
+        import random as _rnd, time as _t_rnd; _rnd.seed(int(_t_rnd.time())%100000 if context.user_data.get('pic_auto') else 7); _rnd.shuffle(urls)
     print(f"pic: queries={len(queries)} urls={len(urls)} typ={typ}")
     if not urls:
         await update.effective_message.reply_text(f"❌ هیچ منبعی جواب نداد استاد!\nدوباره بزن:\n/pic {qtxt}"); return
@@ -2700,6 +2717,30 @@ async def search_callback(update, context):
         kb=InlineKeyboardMarkup([[InlineKeyboardButton("🌐 باز کردن گوگل", url="https://www.google.com")]])
         await qq.message.reply_text("🌐 گوگل!", reply_markup=kb)
     elif qq.data=="pic_help": await qq.message.reply_text("📷 عکس!\n\nفقط اسم رو بنویس! مثلا:\nnicole kidman\nیا بزن:\n/pic monica bellucci")
+async def picdl_callback(update, context):
+    qq=update.callback_query
+    try: await qq.answer("دارم دانلود می‌کنم... ⏳")
+    except Exception: pass
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        idx=int(qq.data.split(":",1)[1])
+        lst=context.user_data.get("pic_list",[]); qtxt=context.user_data.get("pic_q","pic")
+        if not lst or idx<0 or idx>=len(lst):
+            await qq.message.reply_text("❌ این عکس دیگه توی لیست نیست! دوباره سرچ کن."); return
+        u,mb,w,h=lst[idx]
+        await qq.message.reply_text(f"⬇️ دارم با کیفیت اصلی دانلود می‌کنم...\n📷 {qtxt} - عکس {idx+1}")
+        import requests as _rq_dl, io as _io_dl
+        r=_rq_dl.get(u, headers={"User-Agent":"Mozilla/5.0"}, timeout=30)
+        data=r.content
+        ext=".jpg"
+        if data[:8]==b'\x89PNG\r\n\x1a\n': ext=".png"
+        elif data[:4]==b'RIFF': ext=".webp"
+        fname=f"{qtxt.replace(' ','_')}_{idx+1}{ext}"
+        await update.effective_message.reply_document(document=_io_dl.BytesIO(data), filename=fname, caption=f"⬇️ دانلود شد استاد!\n📷 {qtxt} - عکس {idx+1}\n💾 {len(data)/1024/1024:.2f} مگ | 📐 {w}×{h}\nحالا می‌تونی ذخیره‌ش کنی!")
+    except Exception as e:
+        print(f"picdl CRASH: {e}")
+        try: await qq.message.reply_text("❌ دانلود نشد! دوباره بزن.")
+        except Exception: pass
 # ============ END PIC FINAL ============
 
 app = Application.builder().token(TOKEN).build()
@@ -2723,6 +2764,7 @@ app.add_handler(CallbackQueryHandler(picmb_callback, pattern="^picmb:"))
 app.add_handler(CallbackQueryHandler(piccount_callback, pattern="^piccount:"))
 app.add_handler(CallbackQueryHandler(pictype_callback, pattern="^pictype:"))
 app.add_handler(CallbackQueryHandler(picpage_callback, pattern="^picpage:"))
+app.add_handler(CallbackQueryHandler(picdl_callback, pattern="^picdl:"))
 app.add_handler(CallbackQueryHandler(button_click))
 
 async def _vpn_post_init(app):
