@@ -2461,6 +2461,8 @@ async def _pic_send_page(update, context, page):
                 jumps.append(InlineKeyboardButton(txt, callback_data=f"picpage:goto{p}"))
         # 3 تا در هر ردیف
         for i in range(0,len(jumps),3): kb.append(jumps[i:i+3])
+    # دکمه خودکار همیشه پایین هر جستجو، پایین دکمه دانلود! - هر بار بزنی، عکس‌های جدید و متفاوت میاره
+    kb.append([InlineKeyboardButton("🔀 خودکار - خودش متفاوت بیاره (بدون دکمه زدن!)", callback_data="picmore:auto")])
     # حالت خودکار: بدون دکمه زدن، خودش دسته بعدی متفاوت رو میاره!
     if context.user_data.get("pic_auto") and page<total_pages-1:
         import asyncio as _aio_auto
@@ -2469,8 +2471,7 @@ async def _pic_send_page(update, context, page):
         context.user_data["pic_page"]=page+1
         await _pic_send_page(update, context, page+1)
         return
-    if kb:
-        await update.effective_message.reply_text(f"📂 دسته {page+1} از {total_pages} رو دیدی استاد!\nمیخوای دسته بعدی رو ببینی؟ 👇", reply_markup=InlineKeyboardMarkup(kb))
+    await update.effective_message.reply_text(f"📂 دسته {page+1} از {total_pages} رو دیدی استاد!\n👇 بازم میخوای؟ دکمه خودکار پایین رو بزن، عکس‌های جدید و متفاوت میارم!", reply_markup=InlineKeyboardMarkup(kb))
 def _one_source(args):
     name, fn = args
     try:
@@ -2553,11 +2554,15 @@ async def _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt=10, typ
     elif typ=="portrait":
         queries=[qtxt+" portrait single", qtxt]
     urls=[]
-    try:
+    # اگه از دکمه "خودکار پایین جستجو" اومده، از لیست تازه استفاده کن (نه سرچ تکراری!)
+    if context.user_data.get("_picmore_fresh"):
+        urls=list(context.user_data.pop("_picmore_fresh"))
+    else:
+     try:
         for qq in queries:
             try: urls.extend(_fetch_pic_urls_fast(qq))
             except Exception as e: print(f"fetch subquery {qq} failed: {e}")
-    except Exception as e: print(f"fetch crash: {e}"); urls=[]
+     except Exception as e: print(f"fetch crash: {e}"); urls=[]
     # حذف تکراری + قاطی کردن برای تنوع پوزیشن (نه اینکه همه از یه سرچ بیان)
     seen=set(); uniq=[]
     for u in urls:
@@ -2741,6 +2746,41 @@ async def picdl_callback(update, context):
         print(f"picdl CRASH: {e}")
         try: await qq.message.reply_text("❌ دانلود نشد! دوباره بزن.")
         except Exception: pass
+async def picmore_callback(update, context):
+    qq=update.callback_query
+    try: await qq.answer("دارم عکس‌های جدید و متفاوت میارم... ⏳")
+    except Exception: pass
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        qtxt=context.user_data.get("pic_q",""); lo=context.user_data.get("pic_lo",1); hi=context.user_data.get("pic_hi",8); label=context.user_data.get("pic_label",""); target=context.user_data.get("pic_target",1); cnt=context.user_data.get("pic_count",10)
+        if not qtxt:
+            await qq.message.reply_text("❌ اسم یادم رفت! دوباره اسم رو بنویس."); return
+        # عکس‌های قبلی رو یادمون بمونه تا تکراری نیاریم
+        seen_urls=set(context.user_data.get("pic_seen_urls",[]))
+        for _u,_mb,_w,_h in context.user_data.get("pic_list",[]): seen_urls.add(_u)
+        await qq.message.reply_text(f"🔀 خودکار...\n📷 {qtxt}\nدارم عکس‌های جدید و متفاوت میارم، تکراری‌ها رو نمیارم... ⏳")
+        context.user_data["pic_auto"]=True; context.user_data["pic_type"]="all"
+        # سرچ تازه با کلمات متفاوت برای تنوع بیشتر (مثل گوگل)
+        import random as _rnd_m, time as _t_m
+        _suffixes=["", " portrait", " photoshoot", " 2024", " 2025", " red carpet", " photos"]
+        _q2=qtxt+_rnd_m.choice(_suffixes)
+        urls=_fetch_pic_urls_fast(_q2)
+        _rnd_m.seed(int(_t_m.time())%100000); _rnd_m.shuffle(urls)
+        # فقط عکس‌های جدید (دیده نشده)
+        fresh=[u for u in urls if u not in seen_urls]
+        if not fresh:
+            fresh=[u for u in urls if u not in set()]
+        if not fresh:
+            await qq.message.reply_text("❌ عکس جدید پیدا نکردم! دوباره بزن."); return
+        # اسکن + ساخت لیست جدید فقط از عکس‌های تازه (دوباره از اول)
+        context.user_data["pic_seen_urls"]=list(seen_urls)
+        # از تابع اصلی استفاده می‌کنیم ولی لیست قبلی رو موقتاً خالی می‌کنیم تا فقط تازه‌ها بیان
+        context.user_data["_picmore_fresh"]=fresh
+        await _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt, "all")
+    except Exception as e:
+        print(f"picmore CRASH: {e}"); import traceback; traceback.print_exc()
+        try: await qq.message.reply_text("❌ خطا! دوباره بزن.")
+        except Exception: pass
 # ============ END PIC FINAL ============
 
 app = Application.builder().token(TOKEN).build()
@@ -2765,6 +2805,7 @@ app.add_handler(CallbackQueryHandler(piccount_callback, pattern="^piccount:"))
 app.add_handler(CallbackQueryHandler(pictype_callback, pattern="^pictype:"))
 app.add_handler(CallbackQueryHandler(picpage_callback, pattern="^picpage:"))
 app.add_handler(CallbackQueryHandler(picdl_callback, pattern="^picdl:"))
+app.add_handler(CallbackQueryHandler(picmore_callback, pattern="^picmore:"))
 app.add_handler(CallbackQueryHandler(button_click))
 
 async def _vpn_post_init(app):
