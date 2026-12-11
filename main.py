@@ -2430,13 +2430,44 @@ def _fetch_pic_urls_fast(qtxt):
     H={"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
     def _openverse():
         r=_rq.get("https://api.openverse.org/v1/images/", params={"q":qtxt,"page_size":20}, headers=H, timeout=8)
-        return [x.get("url") for x in r.json().get("results",[]) if x.get("url")]
+        out=[]
+        for _pg in [1,2,3]:
+            try:
+                rr=_rq.get("https://api.openverse.org/v1/images/", params={"q":qtxt,"page_size":50,"page":_pg}, headers=H, timeout=8)
+                out.extend([x.get("url") for x in rr.json().get("results",[]) if x.get("url")])
+            except Exception: pass
+        return out[:120]
     def _wiki():
         r=_rq.get("https://commons.wikimedia.org/w/api.php", params={"action":"query","format":"json","generator":"search","gsrsearch":qtxt,"gsrnamespace":6,"gsrlimit":15,"prop":"imageinfo","iiprop":"url"}, headers=H, timeout=8)
         return [p.get("imageinfo",[{}])[0].get("url") for p in (r.json().get("query",{}).get("pages",{}) or {}).values() if p.get("imageinfo")]
     def _bing():
-        r=_rq.get("https://www.bing.com/images/search", params={"q":qtxt}, headers=H, timeout=8)
-        return _re.findall(r'"murl":"(https?://[^"]+)"', r.text)[:15]
+        out=[]
+        for _f in [0,35,70,105]:
+            try:
+                r=_rq.get("https://www.bing.com/images/search", params={"q":qtxt,"first":_f,"count":35}, headers=H, timeout=8)
+                out.extend(_re.findall(r'"murl":"(https?://[^"]+)"', r.text))
+            except Exception: pass
+        return out[:120]
+    def _pexels():
+        try:
+            r=_rq.get("https://www.pexels.com/search/"+_up.quote(qtxt)+"/", headers=H, timeout=8)
+            return _re.findall(r'"src":"(https://images\.pexels\.com/photos/[^"]+)"', r.text)[:60]
+        except Exception: return []
+    def _unsplash():
+        try:
+            r=_rq.get("https://unsplash.com/s/photos/"+_up.quote(qtxt), headers=H, timeout=8)
+            return _re.findall(r'"raw":"(https://images\.unsplash\.com/[^"]+)"', r.text)[:60]
+        except Exception: return []
+    def _pixabay():
+        try:
+            r=_rq.get("https://pixabay.com/images/search/"+_up.quote(qtxt)+"/", headers=H, timeout=8)
+            return _re.findall(r'"largeImageURL":"(https?://[^"]+)"', r.text)[:60]
+        except Exception: return []
+    def _flickr():
+        try:
+            r=_rq.get("https://www.flickr.com/search/", params={"text":qtxt}, headers=H, timeout=8)
+            return _re.findall(r'"url_m":"(https?://[^"]+)"', r.text)[:60]
+        except Exception: return []
     def _ddg():
         s=_rq.get("https://duckduckgo.com/", headers=H, timeout=8)
         vqd=_re.search(r'vqd=([0-9-]+)', s.text)
@@ -2445,23 +2476,23 @@ def _fetch_pic_urls_fast(qtxt):
         return [x.get("image") for x in r.json().get("results",[]) if x.get("image")]
     def _yandex():
         r=_rq.get("https://yandex.com/images/search", params={"text":qtxt}, headers=H, timeout=8)
-        return _re.findall(r'"url":"(https?://[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"', r.text)[:15]
+        return _re.findall(r'"url":"(https?://[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"', r.text)[:40]
     def _google():
         r=_rq.get("https://www.google.com/search", params={"tbm":"isch","q":qtxt}, headers=H, timeout=8)
-        return _re.findall(r'"ou":"(https?://[^"]+)"', r.text)[:15]
+        return _re.findall(r'"ou":"(https?://[^"]+)"', r.text)[:40]
     def _yahoo():
         r=_rq.get("https://images.search.yahoo.com/search/images", params={"p":qtxt}, headers=H, timeout=8)
-        return _re.findall(r'"imgurl":"(https?://[^"]+)"', r.text)[:15]
+        return _re.findall(r'"imgurl":"(https?://[^"]+)"', r.text)[:40]
     # موازی + تایم‌اوت کلی 20 ثانیه، نه پشت سر هم 7×20=140 ثانیه!
-    with _cf.ThreadPoolExecutor(max_workers=7) as ex:
-        results=list(ex.map(_one_source, [("openverse",_openverse),("wiki",_wiki),("bing",_bing),("ddg",_ddg),("yandex",_yandex),("google",_google),("yahoo",_yahoo)]))
+    with _cf.ThreadPoolExecutor(max_workers=11) as ex:
+        results=list(ex.map(_one_source, [("openverse",_openverse),("wiki",_wiki),("bing",_bing),("ddg",_ddg),("yandex",_yandex),("google",_google),("yahoo",_yahoo),("pexels",_pexels),("unsplash",_unsplash),("pixabay",_pixabay),("flickr",_flickr)]))
     urls=[]; seen=set()
     for lst in results:
         for u in lst:
             if u and u.startswith("http") and u not in seen:
                 seen.add(u); urls.append(u)
     print(f"pic total urls: {len(urls)}")
-    return urls[:30]
+    return urls[:200]
 
 async def _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt=10, typ="all"):
     import requests as _rq, io as _io, re as _re2
@@ -2491,54 +2522,76 @@ async def _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt=10, typ
     print(f"pic: queries={len(queries)} urls={len(urls)} typ={typ}")
     if not urls:
         await update.effective_message.reply_text(f"❌ هیچ منبعی جواب نداد استاد!\nدوباره بزن:\n/pic {qtxt}"); return
-    items=[]
-    for u in urls:
-        if len(items)>=max(cnt,60): break
+    # ===== اسکن موازی + بینایی (تشخیص چهره) =====
+    def _scan_one(u):
+        import requests as _rq2, io as _io2, re as _re3
+        from PIL import Image as _PILImage2
         try:
-            # 1) حجم - اول HEAD، بعد Content-Range از GET جزئی (دیگه 0.00 نشون نمیده!)
             mb=None
             try:
-                h=_rq.head(u, headers={"User-Agent":"Mozilla/5.0"}, timeout=5, allow_redirects=True)
+                h=_rq2.head(u, headers={"User-Agent":"Mozilla/5.0"}, timeout=4, allow_redirects=True)
                 cl=h.headers.get("Content-Length") or h.headers.get("content-length")
                 if cl: mb=int(cl)/1024/1024
             except Exception: pass
-            # 2) سایز واقعی از دانلود جزئی
-            w,hgt=0,0
+            w,hgt=0,0; faces=-1
             try:
-                r=_rq.get(u, headers={"User-Agent":"Mozilla/5.0","Range":"bytes=0-400000"}, timeout=7)
-                # اگه HEAD حجم نداد، از Content-Range حجم واقعی رو بگیر: bytes 0-400000/1234567
+                r=_rq2.get(u, headers={"User-Agent":"Mozilla/5.0","Range":"bytes=0-500000"}, timeout=6)
                 if mb is None:
-                    cr=r.headers.get("Content-Range") or r.headers.get("content-range") or ""
-                    m=_re2.search(r"/(\d+)", cr)
+                    cr=r.headers.get("Content-Range") or ""
+                    m=_re3.search(r"/(\d+)", cr)
                     if m: mb=int(m.group(1))/1024/1024
                     elif r.headers.get("Content-Length"):
                         try: mb=int(r.headers.get("Content-Length"))/1024/1024
                         except Exception: pass
                 if r.status_code in (200,206) and len(r.content)>10000:
-                    im=_PILImage.open(_io.BytesIO(r.content)); w,hgt=im.size
+                    im=_PILImage2.open(_io2.BytesIO(r.content)); w,hgt=im.size
+                    try:
+                        import cv2 as _cv, numpy as _np
+                        arr=_np.frombuffer(r.content, dtype=_np.uint8)
+                        img=_cv.imdecode(arr, _cv.IMREAD_COLOR)
+                        if img is not None:
+                            small=_cv.resize(img, (0,0), fx=0.5, fy=0.5)
+                            gray=_cv.cvtColor(small, _cv.COLOR_BGR2GRAY)
+                            cascade=_cv.CascadeClassifier(_cv.data.haarcascades+"haarcascade_frontalface_default.xml")
+                            faces=len(cascade.detectMultiScale(gray, 1.1, 4))
+                    except Exception: faces=-1
             except Exception: pass
-            if w==0: continue
-            # حذف عکس‌های خیلی کوچیک (مثل 369×560 که توی تست اومد!)
-            if w<500 or hgt<500: continue
-            if mb is None or mb<=0:
-                mb=-1  # نامشخص - نه 0.00!
-            if mb!=-1 and mb>15: continue
-            # 3) فیلتر نوع
-            if typ=="portrait" and not (hgt>w*1.15): continue
+            if w==0: return None
+            if w<500 or hgt<500: return None
+            if mb is None or mb<=0: mb=-1
+            if mb!=-1 and mb>15: return None
+            if typ=="portrait" and not (hgt>w*1.15): return None
             if typ=="2000x3000":
-                if not (1500<=w<=2600 and 2200<=hgt<=3800): continue
-                if not (0.55<=w/hgt<=0.78): continue
-            if typ=="landscape" and not (w>hgt*1.15): continue
+                if not (1400<=w<=2800 and 2000<=hgt<=4000): return None
+                if not (0.50<=w/hgt<=0.85): return None
+            if typ=="landscape" and not (w>hgt*1.15): return None
             if typ=="portrait_both":
-                # تکی افقی و عمودی: هر دو جهت قبوله، ولی خیلی پانوراما نه!
                 ratio=max(w,hgt)/max(1,min(w,hgt))
-                if ratio>2.5: continue
+                if ratio>2.5: return None
+                if faces>2: return None
             if typ=="model":
-                # مدل: هر جهتی قبوله، فقط خیلی کوچیک و پانوراما حذف میشه
                 ratio=max(w,hgt)/max(1,min(w,hgt))
-                if ratio>2.5: continue
-            items.append((u,mb,w,hgt))
-        except Exception: continue
+                if ratio>2.5: return None
+                if faces>3: return None
+            return (u,mb,w,hgt,faces)
+        except Exception: return None
+    import concurrent.futures as _cf2
+    items_raw=[]
+    with _cf2.ThreadPoolExecutor(max_workers=20) as ex2:
+        for res in ex2.map(_scan_one, urls[:150]):
+            if res: items_raw.append(res)
+    items=[(u,mb,w,h) for (u,mb,w,h,f) in items_raw]
+    print(f"pic VISION: scanned={len(urls[:150])} kept={len(items)}")
+    if not items and items_raw:
+        items=[(u,mb,w,h) for (u,mb,w,h,f) in items_raw]
+        print("pic FALLBACK relaxed")
+    if not items:
+        await update.effective_message.reply_text(f"⚠️ اسکن سایز جواب نداد استاد! دارم بدون فیلتر سایز می‌فرستم...")
+        chosen_fallback=[(u,target,0,0) for u in urls[:cnt]]
+        context.user_data["pic_list"]=chosen_fallback; context.user_data["pic_page"]=0
+        await update.effective_message.reply_text(f"📷 نتایج: {qtxt}\n💾 {label} | 📊 {len(chosen_fallback)} عکس (بدون فیلتر سایز)")
+        await _pic_send_page(update, context, 0)
+        return
     print(f"pic: urls={len(urls)} filtered={len(items)} typ={typ} cnt={cnt}")
     if not items:
         await update.effective_message.reply_text(f"❌ با این فیلتر ({typ} / {label}) عکسی پیدا نشد استاد!\nیه بار با «همه» امتحان کن:\n/pic {qtxt}"); return
@@ -2616,4 +2669,19 @@ if __name__ == "__main__":
             print("webhook deleted, pending dropped - only this instance will get updates")
         except Exception as e: print(f"delete_webhook failed (ignore if first run): {e}")
     _aio.get_event_loop().run_until_complete(_clean_start())
-    app.run_polling(drop_pending_updates=True, allowed_updates=["message","callback_query"])
+    async def _on_error(update, context):
+        try:
+            print(f"ERROR ignored: {context.error}")
+            if "Conflict" in str(context.error):
+                print("Conflict = ربات قدیمی هنوز روشنه! 5 ثانیه صبر...")
+                import asyncio as _aio2; await _aio2.sleep(5)
+        except Exception: pass
+    app.add_error_handler(_on_error)
+    import time as _time2
+    for _attempt in range(5):
+        try:
+            app.run_polling(drop_pending_updates=True, allowed_updates=["message","callback_query"], close_loop=False)
+            break
+        except Exception as e:
+            print(f"Polling attempt {_attempt+1} failed: {e} - retry in 10s...")
+            _time2.sleep(10)
