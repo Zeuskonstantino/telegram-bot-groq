@@ -1615,6 +1615,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
             and all(_re_name.fullmatch(r"[A-Za-z\u0600-\u06FF\u200c\-\']+", w) for w in _words)
             and not any(w.lower() in ("how","what","who","when","where","why","is","are","the","and","please","لطفا","چرا","چی","کی","کجا") for w in _words)
         )
+        print(f"PLAIN-NAME check: text={_t_clean!r} is_name={_is_name} words={_words}")
         if _is_name:
             # اگه فقط اسم سوژه بود، مستقیم برو سراغ انتخاب کیفیت عکس - بدون /pic!
             context.args=_t_clean.split()
@@ -2734,40 +2735,23 @@ if __name__ == "__main__":
         print(f"Keep-alive server on PORT {_port}")
     except Exception as _e:
         print(f"keep-alive failed (ignore): {_e}")
-    import asyncio as _aio
-    async def _clean_start():
-        try:
-            await app.bot.delete_webhook(drop_pending_updates=True)
-            print("webhook deleted, pending dropped - only this instance will get updates")
-        except Exception as e: print(f"delete_webhook failed (ignore if first run): {e}")
-    _aio.get_event_loop().run_until_complete(_clean_start())
+    # ===== شروع تمیز - بدون دستکاری event loop! (دستکاری loop باعث RuntimeWarning و فریز ربات میشد) =====
     async def _on_error(update, context):
         try:
             print(f"ERROR ignored: {context.error}")
-            if "Conflict" in str(context.error):
-                print("Conflict = ربات قدیمی هنوز روشنه! 5 ثانیه صبر...")
-                import asyncio as _aio2; await _aio2.sleep(5)
         except Exception: pass
     app.add_error_handler(_on_error)
-    import time as _time2
-    # قبل از Polling، وبهوک قدیمی رو پاک کن + 15 ثانیه صبر کن تا ربات قدیمی بمیره!
-    try:
-        import asyncio as _aio3
-        async def _cleanup():
-            try:
-                from telegram import Bot as _Bot2
-                b=_Bot2(token=TOKEN)
-                await b.delete_webhook(drop_pending_updates=True)
-                print("webhook cleaned before polling")
-            except Exception as e: print(f"webhook cleanup: {e}")
-        _aio3.run(_cleanup())
-    except Exception: pass
-    import time as _sleep_mod; _sleep_mod.sleep(15)
-    print("starting polling - old instance should be dead now")
-    for _attempt in range(5):
+    # delete_webhook رو بذار توی post_init تا خود PTB با loop درست اجراش کنه
+    _orig_post_init = app.post_init
+    async def _post_init_fixed(a):
         try:
-            app.run_polling(drop_pending_updates=True, allowed_updates=["message","callback_query"], close_loop=False)
-            break
+            await a.bot.delete_webhook(drop_pending_updates=True)
+            print("webhook deleted in post_init - only this instance gets updates")
         except Exception as e:
-            print(f"Polling attempt {_attempt+1} failed: {e} - retry in 10s...")
-            _time2.sleep(10)
+            print(f"delete_webhook in post_init failed (ignore): {e}")
+        if _orig_post_init:
+            try: await _orig_post_init(a)
+            except Exception as e: print(f"orig post_init failed: {e}")
+    app.post_init = _post_init_fixed
+    print("starting polling (single clean run_polling)...")
+    app.run_polling(drop_pending_updates=True, allowed_updates=["message","callback_query"])
