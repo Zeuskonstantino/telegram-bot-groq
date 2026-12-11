@@ -2302,10 +2302,10 @@ async def pic_cmd(update, context):
       [InlineKeyboardButton("💾 5 مگ", callback_data="picmb:5"), InlineKeyboardButton("💾 6 مگ", callback_data="picmb:6"), InlineKeyboardButton("💾 7 مگ", callback_data="picmb:7"), InlineKeyboardButton("💾 8 مگ", callback_data="picmb:8")],
       [InlineKeyboardButton("💾 فقط بزرگها - 5 تا 8 مگ", callback_data="picmb:5-8"), InlineKeyboardButton("💾 فقط کوچیکها - 1 تا 3 مگ", callback_data="picmb:1-3")],
     ]
-    await update.message.reply_text(f"📷 عکس: {q}\n\nکدوم کیفیت رو میخوای استاد؟\nکیفیت = حجم عکس!\nاز 1 مگابایت تا 8 مگابایت! بیشتر از 8 مگ نمیارم!\n🔍 از 7 منبع: Openverse + Wikimedia + Bing + DuckDuckGo + Yahoo + Yandex + Google 👇", reply_markup=InlineKeyboardMarkup(kb))
+    await update.message.reply_text(f"📷 عکس: {q}\n\nکدوم کیفیت رو میخوای استاد؟\nکیفیت = حجم عکس!\nاز 1 مگابایت تا 8 مگابایت! بیشتر از 8 مگ نمیارم!\n🔢 تعداد: 10 تا 60 تا | 🧍 پرتره هم داره!\n🔍 از 7 منبع: Openverse + Wikimedia + Bing + DuckDuckGo + Yahoo + Yandex + Google 👇", reply_markup=InlineKeyboardMarkup(kb))
 async def picmb_callback(update, context):
     qq=update.callback_query
-    try: await qq.answer("دارم میارم استاد... ⏳")
+    try: await qq.answer("انتخاب شد استاد ✅")
     except Exception: pass
     if update.effective_user.id != ALLOWED_USER_ID: return
     try:
@@ -2317,13 +2317,102 @@ async def picmb_callback(update, context):
             lo,hi=map(float, filt.split("-",1)); label=f"از {lo:.0f} تا {hi:.0f} مگابایت"; target=(lo+hi)/2
         else:
             lo=float(filt)-0.7; hi=float(filt)+0.7; label=f"حدود {filt} مگابایت"; target=float(filt)
-        await qq.message.reply_text(f"📷 دارم عکسا رو میارم...\n{qtxt}\n💾 کیفیت: {label}\nصبر کن استاد... (حداکثر 30 ثانیه)")
-        await _pic_mb_send(update, context, qtxt, lo, hi, label, target)
+        context.user_data["pic_lo"]=lo; context.user_data["pic_hi"]=hi; context.user_data["pic_label"]=label; context.user_data["pic_target"]=target
+        kb=[
+          [InlineKeyboardButton("🔟 10 تا", callback_data="piccount:10"), InlineKeyboardButton("2️⃣0️⃣ 20 تا", callback_data="piccount:20"), InlineKeyboardButton("3️⃣0️⃣ 30 تا", callback_data="piccount:30")],
+          [InlineKeyboardButton("4️⃣0️⃣ 40 تا", callback_data="piccount:40"), InlineKeyboardButton("5️⃣0️⃣ 50 تا", callback_data="piccount:50"), InlineKeyboardButton("6️⃣0️⃣ 60 تا", callback_data="piccount:60")],
+        ]
+        await qq.message.reply_text(f"📷 {qtxt}\n💾 کیفیت: {label}\n\nچند تا عکس بیارم استاد؟ 👇", reply_markup=InlineKeyboardMarkup(kb))
     except Exception as e:
-        print(f"picmb_callback CRASH: {e}")
-        import traceback; traceback.print_exc()
-        try: await qq.message.reply_text(f"❌ خطا توی عکس! استاد ببین لاگ رو: {e}\nدوباره بزن:\n/pic {context.user_data.get('pic_q','monica bellucci')}")
+        print(f"picmb_callback CRASH: {e}"); import traceback; traceback.print_exc()
+        try: await qq.message.reply_text(f"❌ خطا! دوباره بزن:\n/pic {context.user_data.get('pic_q','monica bellucci')}")
         except Exception: pass
+async def piccount_callback(update, context):
+    qq=update.callback_query
+    try: await qq.answer("چند تا انتخاب شد ✅")
+    except Exception: pass
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        cnt=int(qq.data.split(":",1)[1]); context.user_data["pic_count"]=cnt
+        qtxt=context.user_data.get("pic_q",""); label=context.user_data.get("pic_label","")
+        kb=[
+          [InlineKeyboardButton("🖼️ همه عکس‌ها", callback_data="pictype:all")],
+          [InlineKeyboardButton("🧍 فقط پرتره / تکی (عمودی)", callback_data="pictype:portrait")],
+          [InlineKeyboardButton("📐 فقط 2000×3000 (پرتره دقیق)", callback_data="pictype:2000x3000")],
+          [InlineKeyboardButton("🌄 فقط افقی (Landscape)", callback_data="pictype:landscape")],
+        ]
+        await qq.message.reply_text(f"📷 {qtxt}\n💾 {label}\n🔢 تعداد: {cnt} تا\n\nچه نوع عکسی بیارم استاد؟ 👇\n🧍 پرتره = عکس تکی و عمودی سوژه", reply_markup=InlineKeyboardMarkup(kb))
+    except Exception as e:
+        print(f"piccount CRASH: {e}")
+async def pictype_callback(update, context):
+    qq=update.callback_query
+    try: await qq.answer("دارم میارم استاد... ⏳")
+    except Exception: pass
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        typ=qq.data.split(":",1)[1]; context.user_data["pic_type"]=typ
+        qtxt=context.user_data.get("pic_q",""); lo=context.user_data.get("pic_lo",1); hi=context.user_data.get("pic_hi",8); label=context.user_data.get("pic_label",""); target=context.user_data.get("pic_target",1); cnt=context.user_data.get("pic_count",10)
+        type_name={"all":"همه","portrait":"فقط پرتره / تکی","2000x3000":"فقط 2000×3000","landscape":"فقط افقی"}.get(typ,"همه")
+        await qq.message.reply_text(f"📷 دارم عکسا رو میارم...\n{qtxt}\n💾 {label} | 🔢 {cnt} تا | 🖼️ {type_name}\nصبر کن استاد... (حداکثر 60 ثانیه)")
+        await _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt, typ)
+    except Exception as e:
+        print(f"pictype CRASH: {e}"); import traceback; traceback.print_exc()
+        try: await qq.message.reply_text(f"❌ خطا! دوباره بزن:\n/pic {context.user_data.get('pic_q','monica bellucci')}")
+        except Exception: pass
+async def picpage_callback(update, context):
+    qq=update.callback_query
+    try: await qq.answer()
+    except Exception: pass
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    try:
+        action=qq.data.split(":",1)[1]
+        lst=context.user_data.get("pic_list",[])
+        if not lst:
+            await qq.message.reply_text("❌ لیست عکسا تموم شد! دوباره بزن:\n/pic "+context.user_data.get("pic_q","")); return
+        page=context.user_data.get("pic_page",0)
+        per=10
+        total_pages=(len(lst)+per-1)//per
+        if action=="next" and page<total_pages-1: page+=1
+        elif action=="prev" and page>0: page-=1
+        elif action.startswith("goto"):
+            page=int(action[4:]); page=max(0,min(page,total_pages-1))
+        context.user_data["pic_page"]=page
+        await _pic_send_page(update, context, page)
+    except Exception as e:
+        print(f"picpage CRASH: {e}")
+async def _pic_send_page(update, context, page):
+    lst=context.user_data.get("pic_list",[]); qtxt=context.user_data.get("pic_q",""); label=context.user_data.get("pic_label",""); typ=context.user_data.get("pic_type","all")
+    per=10; total_pages=(len(lst)+per-1)//per
+    start=page*per; batch=lst[start:start+per]
+    type_name={"all":"همه","portrait":"پرتره","2000x3000":"2000×3000","landscape":"افقی"}.get(typ,"همه")
+    await update.effective_message.reply_text(f"📂 دسته {page+1} از {total_pages} | 📷 {qtxt}\n💾 {label} | 🖼️ {type_name} | 📊 کل: {len(lst)} عکس")
+    sent=0
+    for j,(u,mb,w,h) in enumerate(batch, start+1):
+        try:
+            await update.effective_message.reply_photo(photo=u, caption=f"📷 {qtxt} - عکس {j}\n💾 حجم: {mb:.2f} مگ | 📐 سایز: {w}×{h}")
+            sent+=1
+        except Exception as e:
+            print(f"send page {page} item {j} failed: {e}"); continue
+    # دکمه‌های دسته‌بندی
+    btns=[]
+    if page>0: btns.append(InlineKeyboardButton("◀️ دسته قبلی", callback_data="picpage:prev"))
+    if page<total_pages-1: btns.append(InlineKeyboardButton("دسته بعدی ▶️", callback_data="picpage:next"))
+    kb=[]
+    if btns: kb.append(btns)
+    # دکمه‌های پرش سریع به دسته‌ها - اگه بیشتر از 10 دسته بود، فقط 1 و 5 و 10 و آخر
+    if total_pages>1:
+        jumps=[]
+        pages_to_show=[0,1,2] if total_pages<=6 else [0,1,2, total_pages//2, total_pages-2, total_pages-1]
+        seen=set()
+        for p in pages_to_show:
+            if p not in seen and 0<=p<total_pages:
+                seen.add(p)
+                txt=f"✅ دسته {p+1}" if p==page else f"دسته {p+1}"
+                jumps.append(InlineKeyboardButton(txt, callback_data=f"picpage:goto{p}"))
+        # 3 تا در هر ردیف
+        for i in range(0,len(jumps),3): kb.append(jumps[i:i+3])
+    if kb:
+        await update.effective_message.reply_text(f"📂 دسته {page+1} از {total_pages} رو دیدی استاد!\nمیخوای دسته بعدی رو ببینی؟ 👇", reply_markup=InlineKeyboardMarkup(kb))
 def _one_source(args):
     name, fn = args
     try:
@@ -2370,48 +2459,71 @@ def _fetch_pic_urls_fast(qtxt):
                 seen.add(u); urls.append(u)
     print(f"pic total urls: {len(urls)}")
     return urls[:30]
-async def _pic_mb_send(update, context, qtxt, lo, hi, label, target):
-    import requests as _rq
-    try:
-        urls=_fetch_pic_urls_fast(qtxt)
-    except Exception as e:
-        print(f"fetch crash: {e}"); urls=[]
+
+async def _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt=10, typ="all"):
+    import requests as _rq, io as _io
+    from PIL import Image as _PILImage
+    try: urls=_fetch_pic_urls_fast(qtxt)
+    except Exception as e: print(f"fetch crash: {e}"); urls=[]
     if not urls:
-        await update.effective_message.reply_text(f"❌ هیچ منبعی جواب نداد استاد! اینترنت رندر رو چک کن.\nدوباره بزن:\n/pic {qtxt}"); return
-    items=[]
-    for u in urls[:25]:
+        await update.effective_message.reply_text(f"❌ هیچ منبعی جواب نداد استاد!\nدوباره بزن:\n/pic {qtxt}"); return
+    # برای تعداد بیشتر، باید URL بیشتری بگیریم - اگه کم بود، با اسم‌های نزدیک‌تر دوباره سرچ کن
+    if len(urls)<cnt:
         try:
-            h=_rq.head(u, headers={"User-Agent":"Mozilla/5.0"}, timeout=5, allow_redirects=True)
-            cl=h.headers.get("Content-Length") or h.headers.get("content-length")
-            mb=int(cl)/1024/1024 if cl else None
-            if mb is None:
-                # اگه HEAD حجم نداد، بازم قبول کن - تلگرام خودش دانلود می‌کنه
-                mb=target
+            extra=_fetch_pic_urls_fast(qtxt+" portrait")
+            seen=set(urls)
+            for u in extra:
+                if u not in seen: urls.append(u); seen.add(u)
+        except Exception: pass
+    items=[]  # (url, mb, w, h)
+    for u in urls:
+        if len(items)>=max(cnt,60): break
+        try:
+            # 1) حجم از HEAD
+            mb=None
+            try:
+                h=_rq.head(u, headers={"User-Agent":"Mozilla/5.0"}, timeout=5, allow_redirects=True)
+                cl=h.headers.get("Content-Length") or h.headers.get("content-length")
+                if cl: mb=int(cl)/1024/1024
+            except Exception: pass
+            if mb is None or mb<=0: mb=target
             if mb>15: continue
-            items.append((u, mb))
+            # 2) سایز واقعی از دانلود جزئی - فقط اول فایل، نه کل عکس!
+            w,hgt=0,0
+            try:
+                r=_rq.get(u, headers={"User-Agent":"Mozilla/5.0","Range":"bytes=0-400000"}, timeout=7)
+                if r.status_code in (200,206) and len(r.content)>10000:
+                    im=_PILImage.open(_io.BytesIO(r.content)); w,hgt=im.size
+            except Exception: pass
+            if w==0: continue  # سایز معلوم نشد، رد کن چون پرتره/سایز مهمه
+            # 3) فیلتر نوع
+            if typ=="portrait" and not (hgt>w*1.15): continue
+            if typ=="2000x3000":
+                # نزدیک 2000×3000 - تلرانس 25%
+                if not (1500<=w<=2600 and 2200<=hgt<=3800): continue
+                if not (0.55<=w/hgt<=0.78): continue
+            if typ=="landscape" and not (w>hgt*1.15): continue
+            # 4) فیلتر حجم - اول نزدیک‌ها، ولی اگه کم بود، همه رو نگه دار
+            items.append((u,mb,w,hgt))
         except Exception: continue
+    print(f"pic: urls={len(urls)} filtered={len(items)} typ={typ} cnt={cnt}")
     if not items:
-        await update.effective_message.reply_text(f"❌ حجم عکسا معلوم نشد!\nدوباره بزن:\n/pic {qtxt}"); return
+        await update.effective_message.reply_text(f"❌ با این فیلتر ({typ} / {label}) عکسی پیدا نشد استاد!\nیه بار با «همه» امتحان کن:\n/pic {qtxt}"); return
     in_range=[x for x in items if lo<=x[1]<=hi]
-    if in_range:
-        chosen=sorted(in_range, key=lambda x: abs(x[1]-target))[:8]
-        note=f"💾 کیفیت: {label} ✅"
-    else:
-        chosen=sorted(items, key=lambda x: abs(x[1]-target))[:8]
-        note=f"⚠️ دقیقاً {label} پیدا نشد! نزدیک‌ترین‌ها رو آوردم!"
-    sent=0
-    for i,(u,mb) in enumerate(chosen,1):
-        try:
-            await update.effective_message.reply_photo(photo=u, caption=f"📷 {qtxt} - عکس {i}\n💾 حجم: {mb:.2f} مگ")
-            sent+=1
-        except Exception as e:
-            print(f"send url {i} failed: {e}")
-            continue
-    if sent==0:
-        await update.effective_message.reply_text("❌ تلگرام نتونست عکسا رو باز کنه! لینک‌ها:\n" + "\n".join([x[0] for x in chosen[:5]])); return
-    txt=f"📷 نتایج: {qtxt}\n{note}\n\n"
-    for i,(u,mb) in enumerate(chosen,1): txt+=f"{i}. 💾 {mb:.2f} مگ\n"
-    await update.effective_message.reply_text(txt)
+    pool=in_range if in_range else items
+    # نزدیک‌ترین به حجم خواسته‌شده اول
+    pool=sorted(pool, key=lambda x: abs(x[1]-target))
+    # اگه بیشتر از تعداد خواسته‌شده بود، دسته‌بندی می‌کنیم - همه رو نگه می‌داریم، نه فقط cnt تا!
+    chosen=pool[:max(cnt,60)] if len(pool)>cnt else pool
+    # اگه in_range کم بود ولی items زیاد بود، بقیه رو هم به عنوان دسته‌های بعدی اضافه کن
+    if len(chosen)<cnt and len(pool)>len(chosen):
+        chosen=pool[:cnt]
+    note=f"💾 {label} | 🖼️ {typ} | 📊 پیدا شده: {len(chosen)} عکس"
+    if not in_range: note+=f"\n⚠️ دقیقاً {label} پیدا نشد! نزدیک‌ترین‌ها رو آوردم!"
+    context.user_data["pic_list"]=chosen; context.user_data["pic_page"]=0
+    await update.effective_message.reply_text(f"📷 نتایج: {qtxt}\n{note}\n\n📂 دارم دسته 1 رو می‌فرستم...")
+    await _pic_send_page(update, context, 0)
+
 async def search_callback(update, context):
     qq=update.callback_query
     try: await qq.answer()
@@ -2441,6 +2553,9 @@ app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
 app.add_handler(MessageHandler(filters.VIDEO | filters.AUDIO | filters.VIDEO_NOTE | filters.Sticker.ALL, media_file_handler))
 app.add_handler(CallbackQueryHandler(search_callback, pattern="^(search_help|google_help|pic_help)$"))
 app.add_handler(CallbackQueryHandler(picmb_callback, pattern="^picmb:"))
+app.add_handler(CallbackQueryHandler(piccount_callback, pattern="^piccount:"))
+app.add_handler(CallbackQueryHandler(pictype_callback, pattern="^pictype:"))
+app.add_handler(CallbackQueryHandler(picpage_callback, pattern="^picpage:"))
 app.add_handler(CallbackQueryHandler(button_click))
 
 async def _vpn_post_init(app):
