@@ -799,7 +799,9 @@ def get_keyboard():
         [InlineKeyboardButton("💡 مثال بزن", callback_data="example"), InlineKeyboardButton("🌐 ترجمه", callback_data="translate")],
         [InlineKeyboardButton("🔍 تحلیل کن", callback_data="analyze"), InlineKeyboardButton("🧹 پاک کردن حافظه", callback_data="clear")],
         [InlineKeyboardButton("📷 QR بخون", callback_data="qr_help")],
-        [InlineKeyboardButton("✨ ساخت QR", callback_data="qr_make_help")]
+        [InlineKeyboardButton("✨ ساخت QR", callback_data="qr_make_help")],
+        [InlineKeyboardButton("🔍 سرچ گوگل", callback_data="search_help"), InlineKeyboardButton("📷 عکس با کیفیت", callback_data="pic_help")],
+        [InlineKeyboardButton("🌐 باز کردن گوگل", callback_data="google_help")]
     ]
     return InlineKeyboardMarkup(kb)
 
@@ -1254,10 +1256,9 @@ def media_keyboard():
         [InlineKeyboardButton("🎬 Video 1440 - تماشا + دانلود", callback_data="dl_1440")],
     ])
 
-_EMBEDDED_COOKIES = ''  # REVERT: no cookies
+_EMBEDDED_COOKIES = ''
 
 def _get_cookiefile():
-    # REVERT: YouTube download OFF - back to initial settings, no cookies needed!
     return None
 def _get_cookiefile_DISABLED():
     try:
@@ -1535,13 +1536,11 @@ def _run_ytdlp(url: str, mode: str, outdir: str):
     raise last_err or RuntimeError("دانلود نشد!")
 
 async def handle_media_download(update, context, mode: str):
-    # REVERT: YouTube download disabled - bot back to initial settings!
     try:
-        q = update.callback_query
+        q=update.callback_query
         await q.answer("YouTube download OFF")
-        await q.message.reply_text("📵 دانلود یوتیوب خاموشه استاد!\n\nبرگشتیم به تنظیمات اولیه - ربات برای چت، VPN، QR، اسکن، ترجمه و بقیه کارها کار می‌کنه! ✅\n\nیوتیوب رو بی‌خیال شدیم تا ربات سالم بمونه! 🙏", reply_markup=get_keyboard())
-    except Exception:
-        pass
+        await q.message.reply_text("📵 دانلود یوتیوب خاموشه استاد! برگشتیم به تنظیمات اولیه ✅", reply_markup=get_keyboard())
+    except Exception: pass
     return
 async def handle_media_download_DISABLED(update, context, mode: str):
     q = update.callback_query
@@ -1593,6 +1592,17 @@ async def handle_media_download_DISABLED(update, context, mode: str):
 
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        _t=(update.message.text or "").strip() if update.message else ""
+        if _t.startswith("سرچ ") or _t.startswith("سرچ:"):
+            _qq=_t[4:].strip().lstrip(":").strip()
+            context.args=_qq.split() if _qq else []
+            await search_cmd(update, context); return
+        if _t.startswith("عکس ") or _t.startswith("عکس:"):
+            _qq=_t[3:].strip().lstrip(":").strip()
+            context.args=_qq.split() if _qq else []
+            await pic_cmd(update, context); return
+    except Exception as _e: print(f"search chat hook failed: {_e}")
     if update.effective_user.id != ALLOWED_USER_ID: return
     # اگه کاربر محتوای کوکی رو به صورت متن پیست کرد (نه فایل!)، ذخیره‌اش کن!
     _paste = (update.message.text or "")
@@ -2234,6 +2244,140 @@ async def vpninfo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await send_long(update.message, txt, reply_markup=get_keyboard()); return
     await update.message.reply_text("پیدا نکردم! با /vpnlist لیست رو ببین!")
 
+
+# ============ SEARCH + PIC - Shahrokh FREE ============
+import urllib.parse as _up
+async def search_cmd(update, context):
+    if update.effective_user.id != ALLOWED_USER_ID:
+        await update.message.reply_text("⛔ این ربات خصوصیه"); return
+    q = " ".join(context.args) if context.args else ""
+    if not q:
+        await update.message.reply_text("🔍 سرچ - Shahrokh\n\nبزن:\n/search قیمت طلا\n/search بهترین رستوران تهران")
+        return
+    await update.message.reply_text(f"🔍 دارم سرچ میکنم: {q} ...")
+    results=[]
+    try:
+        import requests as _rq
+        from bs4 import BeautifulSoup as _BS
+        r=_rq.get("https://html.duckduckgo.com/html/", params={"q": q}, headers={"User-Agent":"Mozilla/5.0"}, timeout=15)
+        soup=_BS(r.text, "html.parser")
+        for a in soup.select("a.result__a")[:5]:
+            title=a.get_text(strip=True); href=a.get("href","")
+            try:
+                if "uddg=" in href: href=_up.unquote(href.split("uddg=",1)[1].split("&")[0])
+            except Exception: pass
+            if title and href.startswith("http"): results.append((title, href))
+    except Exception as e: print(f"search failed: {e}")
+    gurl="https://www.google.com/search?q="+_up.quote(q)
+    kb=InlineKeyboardMarkup([[InlineKeyboardButton("🌐 باز کردن توی گوگل", url=gurl)]])
+    if results:
+        txt=f"🔍 نتایج سرچ برای: {q}\n\n"
+        for i,(t,u) in enumerate(results,1): txt+=f"{i}. {t}\n{u}\n\n"
+        await update.message.reply_text(txt, reply_markup=kb)
+    else:
+        await update.message.reply_text(f"🔍 سرچ: {q}\n\nنتایج مستقیم پیدا نشد، لینک گوگل رو بزن!", reply_markup=kb)
+async def google_cmd(update, context):
+    if update.effective_user.id != ALLOWED_USER_ID:
+        await update.message.reply_text("⛔ این ربات خصوصیه"); return
+    q=" ".join(context.args) if context.args else ""
+    url="https://www.google.com/search?q="+_up.quote(q) if q else "https://www.google.com"
+    kb=InlineKeyboardMarkup([[InlineKeyboardButton("🌐 باز کردن گوگل", url=url)]])
+    await update.message.reply_text("🌐 گوگل - Shahrokh\n\nروش بزن، توی مرورگر تلگرام باز میشه!", reply_markup=kb)
+# ---- PIC ----
+PIC_SIZES=[("1000x1500",1000,1500),("2000x3000",2000,3000),("3000x4500",3000,4500),("4000x6000",4000,6000),("5000x7500",5000,7500),("خیلی بزرگ - اورجینال",99999,99999)]
+PIC_VOLS=[1,2,3,4,5,6]
+async def pic_cmd(update, context):
+    if update.effective_user.id != ALLOWED_USER_ID:
+        await update.message.reply_text("⛔ این ربات خصوصیه"); return
+    q=" ".join(context.args) if context.args else ""
+    if not q:
+        await update.message.reply_text("📷 عکس - Shahrokh\n\nبزن:\n/pic monica bellucci\n/pic تام کروز\n\nبعد سایز و حجم رو انتخاب کن!"); return
+    context.user_data["pic_q"]=q
+    kb=[]
+    row=[]
+    for label,w,h in PIC_SIZES:
+        row.append(InlineKeyboardButton(f"📐 {label}", callback_data=f"pic_size:{w}x{h}"))
+        if len(row)==2: kb.append(row); row=[]
+    if row: kb.append(row)
+    await update.message.reply_text(f"📷 عکس: {q}\n\nقدم ۱ - چه سایزی میخوای استاد؟\nاز 2000x3000 بزرگتر هم داریم! 👇", reply_markup=InlineKeyboardMarkup(kb))
+async def pic_callback(update, context):
+    q=update.callback_query
+    try: await q.answer()
+    except Exception: pass
+    if update.effective_user.id != ALLOWED_USER_ID: return
+    data=q.data
+    if data.startswith("pic_size:"):
+        wh=data.split(":",1)[1]
+        context.user_data["pic_size"]=wh
+        kb=[]
+        row=[]
+        for v in PIC_VOLS:
+            row.append(InlineKeyboardButton(f"💾 {v} مگ", callback_data=f"pic_vol:{v}"))
+            if len(row)==3: kb.append(row); row=[]
+        if row: kb.append(row)
+        kb.append([InlineKeyboardButton("💾 بالای 6 مگ - هرچی بزرگتر بهتر", callback_data="pic_vol:99")])
+        kb.append([InlineKeyboardButton("💾 فرقی نداره - فقط بزرگترین", callback_data="pic_vol:0")])
+        await q.message.reply_text(f"📷 عکس: {context.user_data.get('pic_q','')}\nسایز انتخابی: {wh}\n\nقدم ۲ - چه حجمی میخوای؟", reply_markup=InlineKeyboardMarkup(kb))
+        return
+    if data.startswith("pic_vol:"):
+        vol=int(data.split(":",1)[1])
+        qq=context.user_data.get("pic_q","")
+        size_str=context.user_data.get("pic_size","2000x3000")
+        try: mw,mh=map(int, size_str.split("x"))
+        except Exception: mw,mh=2000,3000
+        await q.message.reply_text(f"📷 دارم دنبال عکس میگردم...\n{qq}\n📐 سایز: {size_str} (یا بزرگتر)\n💾 حجم: {'بالای 6 مگ' if vol==99 else 'فرقی نداره' if vol==0 else f'حدود {vol} مگ'}\n\nصبر کن استاد، عکسای بزرگ دیرتر دانلود میشن...")
+        await _pic_fetch_and_send(update, context, qq, mw, mh, vol)
+        return
+async def _pic_fetch_and_send(update, context, qq, mw, mh, vol):
+    import requests as _rq, re as _re, io as _io
+    from PIL import Image as _Img
+    urls=[]
+    try:
+        # Bing Images - free, no key
+        r=_rq.get("https://www.bing.com/images/search", params={"q": qq, "FORM":"HDRSC2"}, headers={"User-Agent":"Mozilla/5.0"}, timeout=20)
+        urls=_re.findall(r'"murl":"(https?://[^"]+)"', r.text)
+        # dedupe keep order
+        seen=set(); urls=[u for u in urls if not (u in seen or seen.add(u))][:12]
+    except Exception as e: print(f"pic search failed: {e}")
+    if not urls:
+        await update.effective_message.reply_text("❌ عکس پیدا نشد استاد! یه اسم دیگه بزن:\n/pic تام کروز"); return
+    best=None; best_score=1e18; best_info=""
+    for u in urls:
+        try:
+            rr=_rq.get(u, headers={"User-Agent":"Mozilla/5.0"}, timeout=20)
+            if len(rr.content)<20000: continue
+            img=_Img.open(_io.BytesIO(rr.content)); w,h=img.size
+            # convert to RGB for sending, keep original bytes for size
+            size_mb=len(rr.content)/1024/1024
+            # score: must be at least close to requested size, prefer larger, prefer close MB
+            if mw<99999 and (w<mw*0.7 or h<mh*0.7): continue
+            if vol==0: score=-(w*h)  # biggest wins
+            elif vol==99: score=abs(size_mb-8)*10 - (w*h)/1e6  # prefer >6MB and big
+            else: score=abs(size_mb-vol)*20 + abs((w*h)-(mw*mh))/1e6
+            if score<best_score:
+                best_score=score; best=(rr.content,w,h,size_mb,u); best_info=f"📐 سایز واقعی: {w}x{h}\n💾 حجم واقعی: {size_mb:.2f} مگ"
+        except Exception: continue
+    if not best:
+        await update.effective_message.reply_text("❌ عکس با این سایز پیدا نشد! سایز کوچیکتر رو امتحان کن:\n/pic "+qq); return
+    content,w,h,size_mb,u=best
+    cap=f"📷 {qq}\n{best_info}\n🔍 سایز درخواستی: {mw}x{mh} (یا بزرگتر)\n💾 حجم درخواستی: {'بالای 6 مگ' if vol==99 else 'فرقی نداره' if vol==0 else f'{vol} مگ'}"
+    try:
+        await update.effective_message.reply_photo(photo=_io.BytesIO(content), caption=cap)
+    except Exception:
+        await update.effective_message.reply_document(document=_io.BytesIO(content), filename=f"{qq}.jpg", caption=cap)
+async def search_callback(update, context):
+    q=update.callback_query
+    try: await q.answer()
+    except Exception: pass
+    if q.data=="search_help":
+        await q.message.reply_text("🔍 سرچ!\n\nبزن:\n/search قیمت طلا")
+    elif q.data=="google_help":
+        kb=InlineKeyboardMarkup([[InlineKeyboardButton("🌐 باز کردن گوگل", url="https://www.google.com")]])
+        await q.message.reply_text("🌐 گوگل!", reply_markup=kb)
+    elif q.data=="pic_help":
+        await q.message.reply_text("📷 عکس!\n\nبزن:\n/pic monica bellucci")
+# ============ END SEARCH + PIC ============
+
 app = Application.builder().token(TOKEN).build()
 app.add_handler(CommandHandler("start", start))
 app.add_handler(CommandHandler("cookie", cookie_status_handler))
@@ -2242,11 +2386,16 @@ app.add_handler(CommandHandler("vpncheck", vpncheck_cmd))
 app.add_handler(CommandHandler("vpnadd", vpnadd_cmd))
 app.add_handler(CommandHandler("vpndel", vpndel_cmd))
 app.add_handler(CommandHandler("vpn", vpninfo_cmd))
+app.add_handler(CommandHandler("search", search_cmd))
+app.add_handler(CommandHandler("google", google_cmd))
+app.add_handler(CommandHandler("pic", pic_cmd))
 app.add_handler(MessageHandler(filters.Document.ALL, document_handler))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 app.add_handler(MessageHandler(filters.VOICE, voice_handler))
 app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
 app.add_handler(MessageHandler(filters.VIDEO | filters.AUDIO | filters.VIDEO_NOTE | filters.Sticker.ALL, media_file_handler))
+app.add_handler(CallbackQueryHandler(search_callback, pattern="^(search_help|google_help|pic_help)$"))
+app.add_handler(CallbackQueryHandler(pic_callback, pattern="^pic_(size|vol):"))
 app.add_handler(CallbackQueryHandler(button_click))
 
 async def _vpn_post_init(app):
