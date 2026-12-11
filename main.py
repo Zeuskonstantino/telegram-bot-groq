@@ -2340,6 +2340,8 @@ async def piccount_callback(update, context):
           [InlineKeyboardButton("🧍 فقط پرتره / تکی (عمودی)", callback_data="pictype:portrait")],
           [InlineKeyboardButton("📐 فقط 2000×3000 (پرتره دقیق)", callback_data="pictype:2000x3000")],
           [InlineKeyboardButton("🌄 فقط افقی (Landscape)", callback_data="pictype:landscape")],
+          [InlineKeyboardButton("🧍📐 عکس پرتره تکی - افقی و عمودی", callback_data="pictype:portrait_both")],
+          [InlineKeyboardButton("💃📸 مدل و مدلینگ و استودیو - پوزیشن‌های مختلف", callback_data="pictype:model")],
         ]
         await qq.message.reply_text(f"📷 {qtxt}\n💾 {label}\n🔢 تعداد: {cnt} تا\n\nچه نوع عکسی بیارم استاد؟ 👇\n🧍 پرتره = عکس تکی و عمودی سوژه", reply_markup=InlineKeyboardMarkup(kb))
     except Exception as e:
@@ -2352,7 +2354,7 @@ async def pictype_callback(update, context):
     try:
         typ=qq.data.split(":",1)[1]; context.user_data["pic_type"]=typ
         qtxt=context.user_data.get("pic_q",""); lo=context.user_data.get("pic_lo",1); hi=context.user_data.get("pic_hi",8); label=context.user_data.get("pic_label",""); target=context.user_data.get("pic_target",1); cnt=context.user_data.get("pic_count",10)
-        type_name={"all":"همه","portrait":"فقط پرتره / تکی","2000x3000":"فقط 2000×3000","landscape":"فقط افقی"}.get(typ,"همه")
+        type_name={"all":"همه","portrait":"فقط پرتره / تکی","2000x3000":"فقط 2000×3000","landscape":"فقط افقی","portrait_both":"پرتره تکی - افقی و عمودی","model":"مدل و مدلینگ و استودیو"}.get(typ,"همه")
         await qq.message.reply_text(f"📷 دارم عکسا رو میارم...\n{qtxt}\n💾 {label} | 🔢 {cnt} تا | 🖼️ {type_name}\nصبر کن استاد... (حداکثر 60 ثانیه)")
         await _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt, typ)
     except Exception as e:
@@ -2384,12 +2386,13 @@ async def _pic_send_page(update, context, page):
     lst=context.user_data.get("pic_list",[]); qtxt=context.user_data.get("pic_q",""); label=context.user_data.get("pic_label",""); typ=context.user_data.get("pic_type","all")
     per=10; total_pages=(len(lst)+per-1)//per
     start=page*per; batch=lst[start:start+per]
-    type_name={"all":"همه","portrait":"پرتره","2000x3000":"2000×3000","landscape":"افقی"}.get(typ,"همه")
+    type_name={"all":"همه","portrait":"پرتره","2000x3000":"2000×3000","landscape":"افقی","portrait_both":"پرتره تکی افقی+عمودی","model":"مدل/مدلینگ/استودیو"}.get(typ,"همه")
     await update.effective_message.reply_text(f"📂 دسته {page+1} از {total_pages} | 📷 {qtxt}\n💾 {label} | 🖼️ {type_name} | 📊 کل: {len(lst)} عکس")
     sent=0
     for j,(u,mb,w,h) in enumerate(batch, start+1):
         try:
-            await update.effective_message.reply_photo(photo=u, caption=f"📷 {qtxt} - عکس {j}\n💾 حجم: {mb:.2f} مگ | 📐 سایز: {w}×{h}")
+            mb_txt = f"{mb:.2f} مگ" if mb!=-1 else "نامشخص"
+            await update.effective_message.reply_photo(photo=u, caption=f"📷 {qtxt} - عکس {j}\n💾 حجم: {mb_txt} | 📐 سایز: {w}×{h}")
             sent+=1
         except Exception as e:
             print(f"send page {page} item {j} failed: {e}"); continue
@@ -2461,63 +2464,89 @@ def _fetch_pic_urls_fast(qtxt):
     return urls[:30]
 
 async def _pic_mb_send(update, context, qtxt, lo, hi, label, target, cnt=10, typ="all"):
-    import requests as _rq, io as _io
+    import requests as _rq, io as _io, re as _re2
     from PIL import Image as _PILImage
-    try: urls=_fetch_pic_urls_fast(qtxt)
+    # --- جستجوی چندگانه برای تنوع پوزیشن (مدل/استودیو) ---
+    queries=[qtxt]
+    if typ=="model":
+        queries=[qtxt+" model modeling studio photoshoot", qtxt+" fashion model pose", qtxt+" studio portrait photoshoot", qtxt+" model full body pose", qtxt+" model close up portrait", qtxt+" photoshoot different poses"]
+    elif typ=="portrait_both":
+        queries=[qtxt+" portrait single person", qtxt+" solo portrait", qtxt]
+    elif typ=="portrait":
+        queries=[qtxt+" portrait single", qtxt]
+    urls=[]
+    try:
+        for qq in queries:
+            try: urls.extend(_fetch_pic_urls_fast(qq))
+            except Exception as e: print(f"fetch subquery {qq} failed: {e}")
     except Exception as e: print(f"fetch crash: {e}"); urls=[]
+    # حذف تکراری + قاطی کردن برای تنوع پوزیشن (نه اینکه همه از یه سرچ بیان)
+    seen=set(); uniq=[]
+    for u in urls:
+        if u not in seen: seen.add(u); uniq.append(u)
+    urls=uniq
+    # برای مدل: قاطی کن تا پوزیشن‌ها مخلوط بشن
+    if typ=="model":
+        import random as _rnd; _rnd.seed(7); _rnd.shuffle(urls)
+    print(f"pic: queries={len(queries)} urls={len(urls)} typ={typ}")
     if not urls:
         await update.effective_message.reply_text(f"❌ هیچ منبعی جواب نداد استاد!\nدوباره بزن:\n/pic {qtxt}"); return
-    # برای تعداد بیشتر، باید URL بیشتری بگیریم - اگه کم بود، با اسم‌های نزدیک‌تر دوباره سرچ کن
-    if len(urls)<cnt:
-        try:
-            extra=_fetch_pic_urls_fast(qtxt+" portrait")
-            seen=set(urls)
-            for u in extra:
-                if u not in seen: urls.append(u); seen.add(u)
-        except Exception: pass
-    items=[]  # (url, mb, w, h)
+    items=[]
     for u in urls:
         if len(items)>=max(cnt,60): break
         try:
-            # 1) حجم از HEAD
+            # 1) حجم - اول HEAD، بعد Content-Range از GET جزئی (دیگه 0.00 نشون نمیده!)
             mb=None
             try:
                 h=_rq.head(u, headers={"User-Agent":"Mozilla/5.0"}, timeout=5, allow_redirects=True)
                 cl=h.headers.get("Content-Length") or h.headers.get("content-length")
                 if cl: mb=int(cl)/1024/1024
             except Exception: pass
-            if mb is None or mb<=0: mb=target
-            if mb>15: continue
-            # 2) سایز واقعی از دانلود جزئی - فقط اول فایل، نه کل عکس!
+            # 2) سایز واقعی از دانلود جزئی
             w,hgt=0,0
             try:
                 r=_rq.get(u, headers={"User-Agent":"Mozilla/5.0","Range":"bytes=0-400000"}, timeout=7)
+                # اگه HEAD حجم نداد، از Content-Range حجم واقعی رو بگیر: bytes 0-400000/1234567
+                if mb is None:
+                    cr=r.headers.get("Content-Range") or r.headers.get("content-range") or ""
+                    m=_re2.search(r"/(\d+)", cr)
+                    if m: mb=int(m.group(1))/1024/1024
+                    elif r.headers.get("Content-Length"):
+                        try: mb=int(r.headers.get("Content-Length"))/1024/1024
+                        except Exception: pass
                 if r.status_code in (200,206) and len(r.content)>10000:
                     im=_PILImage.open(_io.BytesIO(r.content)); w,hgt=im.size
             except Exception: pass
-            if w==0: continue  # سایز معلوم نشد، رد کن چون پرتره/سایز مهمه
+            if w==0: continue
+            # حذف عکس‌های خیلی کوچیک (مثل 369×560 که توی تست اومد!)
+            if w<500 or hgt<500: continue
+            if mb is None or mb<=0:
+                mb=-1  # نامشخص - نه 0.00!
+            if mb!=-1 and mb>15: continue
             # 3) فیلتر نوع
             if typ=="portrait" and not (hgt>w*1.15): continue
             if typ=="2000x3000":
-                # نزدیک 2000×3000 - تلرانس 25%
                 if not (1500<=w<=2600 and 2200<=hgt<=3800): continue
                 if not (0.55<=w/hgt<=0.78): continue
             if typ=="landscape" and not (w>hgt*1.15): continue
-            # 4) فیلتر حجم - اول نزدیک‌ها، ولی اگه کم بود، همه رو نگه دار
+            if typ=="portrait_both":
+                # تکی افقی و عمودی: هر دو جهت قبوله، ولی خیلی پانوراما نه!
+                ratio=max(w,hgt)/max(1,min(w,hgt))
+                if ratio>2.5: continue
+            if typ=="model":
+                # مدل: هر جهتی قبوله، فقط خیلی کوچیک و پانوراما حذف میشه
+                ratio=max(w,hgt)/max(1,min(w,hgt))
+                if ratio>2.5: continue
             items.append((u,mb,w,hgt))
         except Exception: continue
     print(f"pic: urls={len(urls)} filtered={len(items)} typ={typ} cnt={cnt}")
     if not items:
         await update.effective_message.reply_text(f"❌ با این فیلتر ({typ} / {label}) عکسی پیدا نشد استاد!\nیه بار با «همه» امتحان کن:\n/pic {qtxt}"); return
-    in_range=[x for x in items if lo<=x[1]<=hi]
+    # حجم نامشخص (-1) رو جزو نزدیک‌ها حساب کن، نه حذف!
+    in_range=[x for x in items if x[1]==-1 or (lo<=x[1]<=hi)]
     pool=in_range if in_range else items
-    # نزدیک‌ترین به حجم خواسته‌شده اول
-    pool=sorted(pool, key=lambda x: abs(x[1]-target))
-    # اگه بیشتر از تعداد خواسته‌شده بود، دسته‌بندی می‌کنیم - همه رو نگه می‌داریم، نه فقط cnt تا!
+    pool=sorted(pool, key=lambda x: abs((x[1] if x[1]!=-1 else target)-target))
     chosen=pool[:max(cnt,60)] if len(pool)>cnt else pool
-    # اگه in_range کم بود ولی items زیاد بود، بقیه رو هم به عنوان دسته‌های بعدی اضافه کن
-    if len(chosen)<cnt and len(pool)>len(chosen):
-        chosen=pool[:cnt]
     note=f"💾 {label} | 🖼️ {typ} | 📊 پیدا شده: {len(chosen)} عکس"
     if not in_range: note+=f"\n⚠️ دقیقاً {label} پیدا نشد! نزدیک‌ترین‌ها رو آوردم!"
     context.user_data["pic_list"]=chosen; context.user_data["pic_page"]=0
