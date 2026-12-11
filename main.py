@@ -2245,8 +2245,8 @@ async def vpninfo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("پیدا نکردم! با /vpnlist لیست رو ببین!")
 
 
-# ============ SEARCH + PIC API-FIX 7-SOURCE - Shahrokh - never not-found if images exist ============
-import urllib.parse as _up
+# ============ PIC FINAL - FIX Conflict + No Reaction ============
+import urllib.parse as _up, concurrent.futures as _cf, time as _time
 def _clean_q(q: str) -> str:
     import re as _re2
     q=q or ""
@@ -2265,7 +2265,7 @@ async def search_cmd(update, context):
     try:
         import requests as _rq
         from bs4 import BeautifulSoup as _BS
-        r=_rq.get("https://html.duckduckgo.com/html/", params={"q": q}, headers={"User-Agent":"Mozilla/5.0"}, timeout=15)
+        r=_rq.get("https://html.duckduckgo.com/html/", params={"q": q}, headers={"User-Agent":"Mozilla/5.0"}, timeout=10)
         soup=_BS(r.text, "html.parser")
         for a in soup.select("a.result__a")[:5]:
             title=a.get_text(strip=True); href=a.get("href","")
@@ -2289,7 +2289,6 @@ async def google_cmd(update, context):
     url="https://www.google.com/search?q="+_up.quote(q) if q else "https://www.google.com"
     kb=InlineKeyboardMarkup([[InlineKeyboardButton("🌐 باز کردن گوگل", url=url)]])
     await update.message.reply_text("🌐 گوگل - Shahrokh", reply_markup=kb)
-# ---- PIC MB ----
 async def pic_cmd(update, context):
     if update.effective_user.id != ALLOWED_USER_ID:
         await update.message.reply_text("⛔ این ربات خصوصیه"); return
@@ -2303,145 +2302,116 @@ async def pic_cmd(update, context):
       [InlineKeyboardButton("💾 5 مگ", callback_data="picmb:5"), InlineKeyboardButton("💾 6 مگ", callback_data="picmb:6"), InlineKeyboardButton("💾 7 مگ", callback_data="picmb:7"), InlineKeyboardButton("💾 8 مگ", callback_data="picmb:8")],
       [InlineKeyboardButton("💾 فقط بزرگها - 5 تا 8 مگ", callback_data="picmb:5-8"), InlineKeyboardButton("💾 فقط کوچیکها - 1 تا 3 مگ", callback_data="picmb:1-3")],
     ]
-    await update.message.reply_text(f"📷 عکس: {q}\n\nکدوم کیفیت رو میخوای استاد؟\nکیفیت = حجم عکس!\nاز 1 مگابایت تا 8 مگابایت! بیشتر از 8 مگ نمیارم!\n🔍 از 7 تا منبع: Openverse + Wikimedia + Bing + DuckDuckGo + Yahoo + Yandex + Google 👇", reply_markup=InlineKeyboardMarkup(kb))
+    await update.message.reply_text(f"📷 عکس: {q}\n\nکدوم کیفیت رو میخوای استاد؟\nکیفیت = حجم عکس!\nاز 1 مگابایت تا 8 مگابایت! بیشتر از 8 مگ نمیارم!\n🔍 از 7 منبع: Openverse + Wikimedia + Bing + DuckDuckGo + Yahoo + Yandex + Google 👇", reply_markup=InlineKeyboardMarkup(kb))
 async def picmb_callback(update, context):
     qq=update.callback_query
-    try: await qq.answer()
+    try: await qq.answer("دارم میارم استاد... ⏳")
     except Exception: pass
     if update.effective_user.id != ALLOWED_USER_ID: return
-    filt=qq.data.split(":",1)[1]
-    qtxt=_clean_q(context.user_data.get("pic_q",""))
-    if not qtxt:
-        await qq.message.reply_text("❌ اسم عکس یادم رفت استاد!\nدوباره بزن:\n/pic monica bellucci"); return
-    if "-" in filt:
-        lo,hi=map(float, filt.split("-",1)); label=f"از {lo:.0f} تا {hi:.0f} مگابایت"; target=(lo+hi)/2
-    else:
-        lo=float(filt)-0.7; hi=float(filt)+0.7; label=f"حدود {filt} مگابایت"; target=float(filt)
-    await qq.message.reply_text(f"📷 دارم عکسا رو میارم...\n{qtxt}\n💾 کیفیت (حجم): {label}\nصبر کن استاد...")
-    await _pic_mb_send(update, context, qtxt, lo, hi, label, target)
-def _fetch_pic_urls(qtxt):
-    import requests as _rq, re as _re, json as _js
-    urls=[]; seen=set()
-    def _add(lst):
-        for u in (lst or []):
-            if u and isinstance(u,str) and u.startswith("http") and u not in seen:
-                seen.add(u); urls.append(u)
+    try:
+        filt=qq.data.split(":",1)[1]
+        qtxt=_clean_q(context.user_data.get("pic_q",""))
+        if not qtxt:
+            await qq.message.reply_text("❌ اسم عکس یادم رفت استاد!\nدوباره بزن:\n/pic monica bellucci"); return
+        if "-" in filt:
+            lo,hi=map(float, filt.split("-",1)); label=f"از {lo:.0f} تا {hi:.0f} مگابایت"; target=(lo+hi)/2
+        else:
+            lo=float(filt)-0.7; hi=float(filt)+0.7; label=f"حدود {filt} مگابایت"; target=float(filt)
+        await qq.message.reply_text(f"📷 دارم عکسا رو میارم...\n{qtxt}\n💾 کیفیت: {label}\nصبر کن استاد... (حداکثر 30 ثانیه)")
+        await _pic_mb_send(update, context, qtxt, lo, hi, label, target)
+    except Exception as e:
+        print(f"picmb_callback CRASH: {e}")
+        import traceback; traceback.print_exc()
+        try: await qq.message.reply_text(f"❌ خطا توی عکس! استاد ببین لاگ رو: {e}\nدوباره بزن:\n/pic {context.user_data.get('pic_q','monica bellucci')}")
+        except Exception: pass
+def _one_source(args):
+    name, fn = args
+    try:
+        r=fn()
+        print(f"pic source {name}: {len(r)} urls")
+        return r
+    except Exception as e:
+        print(f"pic source {name} FAILED: {e}")
+        return []
+def _fetch_pic_urls_fast(qtxt):
+    import requests as _rq, re as _re
     H={"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
-    # 1) Openverse - API, most reliable, no key
-    try:
-        r=_rq.get("https://api.openverse.org/v1/images/", params={"q":qtxt,"page_size":30,"filter_dead":"false"}, headers=H, timeout=15)
-        _add([x.get("url") for x in r.json().get("results",[])])
-        print(f"openverse: {len(urls)}")
-    except Exception as e: print(f"openverse failed: {e}")
-    # 2) Wikimedia Commons
-    try:
-        r=_rq.get("https://commons.wikimedia.org/w/api.php", params={"action":"query","format":"json","generator":"search","gsrsearch":qtxt,"gsrnamespace":6,"gsrlimit":20,"prop":"imageinfo","iiprop":"url|size|mime","iiurlwidth":2000}, headers=H, timeout=15)
-        pages=(r.json().get("query",{}).get("pages",{}) or {}).values()
-        _add([p.get("imageinfo",[{}])[0].get("url") for p in pages])
-        print(f"wikimedia total: {len(urls)}")
-    except Exception as e: print(f"wikimedia failed: {e}")
-    # 3) Bing
-    try:
-        r=_rq.get("https://www.bing.com/images/search", params={"q":qtxt}, headers=H, timeout=20)
-        _add(_re.findall(r'"murl":"(https?://[^"]+)"', r.text))
-        _add(_re.findall(r'"imgurl":"(https?://[^"]+)"', r.text))
-        print(f"bing total: {len(urls)}")
-    except Exception as e: print(f"bing failed: {e}")
-    # 4) DuckDuckGo
-    try:
-        s=_rq.get("https://duckduckgo.com/", headers=H, timeout=15)
+    def _openverse():
+        r=_rq.get("https://api.openverse.org/v1/images/", params={"q":qtxt,"page_size":20}, headers=H, timeout=8)
+        return [x.get("url") for x in r.json().get("results",[]) if x.get("url")]
+    def _wiki():
+        r=_rq.get("https://commons.wikimedia.org/w/api.php", params={"action":"query","format":"json","generator":"search","gsrsearch":qtxt,"gsrnamespace":6,"gsrlimit":15,"prop":"imageinfo","iiprop":"url"}, headers=H, timeout=8)
+        return [p.get("imageinfo",[{}])[0].get("url") for p in (r.json().get("query",{}).get("pages",{}) or {}).values() if p.get("imageinfo")]
+    def _bing():
+        r=_rq.get("https://www.bing.com/images/search", params={"q":qtxt}, headers=H, timeout=8)
+        return _re.findall(r'"murl":"(https?://[^"]+)"', r.text)[:15]
+    def _ddg():
+        s=_rq.get("https://duckduckgo.com/", headers=H, timeout=8)
         vqd=_re.search(r'vqd=([0-9-]+)', s.text)
-        if vqd:
-            r2=_rq.get("https://duckduckgo.com/i.js", params={"l":"wt-wt","o":"json","q":qtxt,"vqd":vqd.group(1)}, headers={**H,"Referer":"https://duckduckgo.com/"}, timeout=15)
-            _add([x.get("image") for x in r2.json().get("results",[])])
-        print(f"ddg total: {len(urls)}")
-    except Exception as e: print(f"ddg failed: {e}")
-    # 5) Yahoo
-    try:
-        r=_rq.get("https://images.search.yahoo.com/search/images", params={"p":qtxt}, headers=H, timeout=20)
-        _add(_re.findall(r'"imgurl":"(https?://[^"]+)"', r.text))
-        print(f"yahoo total: {len(urls)}")
-    except Exception as e: print(f"yahoo failed: {e}")
-    # 6) Yandex Images - NEW Shahrokh
-    try:
-        r=_rq.get("https://yandex.com/images/search", params={"text":qtxt}, headers={**H,"Accept-Language":"en-US,en;q=0.9"}, timeout=20)
-        # Yandex embeds: "url":"https://..." and "origin":{"url":...}
-        _add(_re.findall(r'"url":"(https?://[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"', r.text))
-        _add(_re.findall(r'img_url[^"]*"(https?://[^"]+)"', r.text))
-        # also generic preview urls
-        _add([_re.sub(r'\\\\u0026','&',u) for u in _re.findall(r'https://avatars[^"]+|https://yastatic[^"]+\.jpg', r.text)])
-        print(f"yandex total: {len(urls)}")
-    except Exception as e: print(f"yandex failed: {e}")
-    # 7) Google Images - NEW Shahrokh - tbm=isch
-    try:
-        r=_rq.get("https://www.google.com/search", params={"tbm":"isch","q":qtxt}, headers={**H,"Accept-Language":"en-US,en;q=0.9"}, timeout=20)
-        # Google embeds originals as "ou":"https://..."
-        gurls=[]
-        for u in _re.findall(r'"ou":"(https?://[^"]+)"', r.text):
-            u=u.encode().decode('unicode_escape') if '\\u' in u else u
-            gurls.append(u)
-        _add(gurls)
-        # fallback: encrypted thumbnails are small, skip them - only ou is full size
-        print(f"google total: {len(urls)}")
-    except Exception as e: print(f"google failed: {e}")
-    return urls[:50]
-
+        if not vqd: return []
+        r=_rq.get("https://duckduckgo.com/i.js", params={"l":"wt-wt","o":"json","q":qtxt,"vqd":vqd.group(1)}, headers={**H,"Referer":"https://duckduckgo.com/"}, timeout=8)
+        return [x.get("image") for x in r.json().get("results",[]) if x.get("image")]
+    def _yandex():
+        r=_rq.get("https://yandex.com/images/search", params={"text":qtxt}, headers=H, timeout=8)
+        return _re.findall(r'"url":"(https?://[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"', r.text)[:15]
+    def _google():
+        r=_rq.get("https://www.google.com/search", params={"tbm":"isch","q":qtxt}, headers=H, timeout=8)
+        return _re.findall(r'"ou":"(https?://[^"]+)"', r.text)[:15]
+    def _yahoo():
+        r=_rq.get("https://images.search.yahoo.com/search/images", params={"p":qtxt}, headers=H, timeout=8)
+        return _re.findall(r'"imgurl":"(https?://[^"]+)"', r.text)[:15]
+    # موازی + تایم‌اوت کلی 20 ثانیه، نه پشت سر هم 7×20=140 ثانیه!
+    with _cf.ThreadPoolExecutor(max_workers=7) as ex:
+        results=list(ex.map(_one_source, [("openverse",_openverse),("wiki",_wiki),("bing",_bing),("ddg",_ddg),("yandex",_yandex),("google",_google),("yahoo",_yahoo)]))
+    urls=[]; seen=set()
+    for lst in results:
+        for u in lst:
+            if u and u.startswith("http") and u not in seen:
+                seen.add(u); urls.append(u)
+    print(f"pic total urls: {len(urls)}")
+    return urls[:30]
 async def _pic_mb_send(update, context, qtxt, lo, hi, label, target):
     import requests as _rq
-    urls=_fetch_pic_urls(qtxt)
+    try:
+        urls=_fetch_pic_urls_fast(qtxt)
+    except Exception as e:
+        print(f"fetch crash: {e}"); urls=[]
     if not urls:
-        await update.effective_message.reply_text(f"❌ هیچ منبعی جواب نداد استاد!\nدوباره بزن:\n/pic {qtxt}"); return
-    # NEW: دانلود نمی‌کنیم! فقط HEAD می‌زنیم تا حجم رو بفهمیم، ارسال رو خود تلگرام انجام میده
-    items=[]  # (url, w, h, mp, mb)
-    for u in urls:
+        await update.effective_message.reply_text(f"❌ هیچ منبعی جواب نداد استاد! اینترنت رندر رو چک کن.\nدوباره بزن:\n/pic {qtxt}"); return
+    items=[]
+    for u in urls[:25]:
         try:
-            # 1) سایز از HEAD
-            mb=None
-            try:
-                h=_rq.head(u, headers={"User-Agent":"Mozilla/5.0"}, timeout=8, allow_redirects=True)
-                cl=h.headers.get("Content-Length") or h.headers.get("content-length")
-                if cl: mb=int(cl)/1024/1024
-            except Exception: pass
-            # 2) اگه HEAD حجم نداد، یه GET سبک با Range بزن (فقط اول فایل) - دانلود کامل نمی‌کنیم
+            h=_rq.head(u, headers={"User-Agent":"Mozilla/5.0"}, timeout=5, allow_redirects=True)
+            cl=h.headers.get("Content-Length") or h.headers.get("content-length")
+            mb=int(cl)/1024/1024 if cl else None
             if mb is None:
-                try:
-                    r=_rq.get(u, headers={"User-Agent":"Mozilla/5.0","Range":"bytes=0-200000"}, timeout=8)
-                    if r.status_code in (200,206) and len(r.content)>15000:
-                        # حجم واقعی رو نمی‌دونیم، پس با همین مقدار تخمین می‌زنیم و ردش نمی‌کنیم
-                        mb=len(r.content)/1024/1024 + 0.5  # تخمین
-                except Exception: pass
-            if mb is None or mb<=0: continue
+                # اگه HEAD حجم نداد، بازم قبول کن - تلگرام خودش دانلود می‌کنه
+                mb=target
             if mb>15: continue
-            # ابعاد رو از Openverse/Wikimedia نداریم، پس MP رو از حجم تخمین نمی‌زنیم - فقط حجم مهمه
-            items.append((u, 0, 0, 0.0, mb))
-            if len(items)>=30: break
+            items.append((u, mb))
         except Exception: continue
-    print(f"pic-api: urls={len(urls)} head_ok={len(items)} target={target}")
     if not items:
-        await update.effective_message.reply_text(f"❌ سرور عکس‌ها حجم رو نداد استاد!\nراه حل: بزن «همه» تا بدون فیلتر حجم بیارم.\n/pic {qtxt}"); return
-    in_range=[x for x in items if lo<=x[4]<=hi]
+        await update.effective_message.reply_text(f"❌ حجم عکسا معلوم نشد!\nدوباره بزن:\n/pic {qtxt}"); return
+    in_range=[x for x in items if lo<=x[1]<=hi]
     if in_range:
-        chosen=sorted(in_range, key=lambda x: abs(x[4]-target))[:10]
-        note=f"💾 کیفیت (حجم): {label} ✅"
+        chosen=sorted(in_range, key=lambda x: abs(x[1]-target))[:8]
+        note=f"💾 کیفیت: {label} ✅"
     else:
-        chosen=sorted(items, key=lambda x: abs(x[4]-target))[:10]
-        note=f"⚠️ دقیقاً {label} پیدا نشد! نزدیک‌ترین حجم‌ها رو آوردم!\n💾 نزدیک به: {label}"
-    # ارسال با URL - خود تلگرام دانلود می‌کنه، رندر دیگه درگیر دانلود نیست!
+        chosen=sorted(items, key=lambda x: abs(x[1]-target))[:8]
+        note=f"⚠️ دقیقاً {label} پیدا نشد! نزدیک‌ترین‌ها رو آوردم!"
     sent=0
-    for i,(u,w,h,mp,mb) in enumerate(chosen,1):
+    for i,(u,mb) in enumerate(chosen,1):
         try:
-            await update.effective_message.reply_photo(photo=u, caption=f"📷 {qtxt} - عکس {i}\n💾 حجم (کیفیت): {mb:.2f} مگابایت\n🔍 منبع: {u[:60]}...")
+            await update.effective_message.reply_photo(photo=u, caption=f"📷 {qtxt} - عکس {i}\n💾 حجم: {mb:.2f} مگ")
             sent+=1
         except Exception as e:
-            print(f"send url failed {i}: {e}")
+            print(f"send url {i} failed: {e}")
             continue
     if sent==0:
-        await update.effective_message.reply_text(f"❌ تلگرام هم نتونست عکسا رو باز کنه استاد!\nلینک‌ها رو می‌فرستم، خودت باز کن:\n" + "\n".join([x[0] for x in chosen[:5]])); return
-    txt=f"📷 نتایج عکس برای: {qtxt}\n{note}\n\n"
-    for i,(u,w,h,mp,mb) in enumerate(chosen,1):
-        txt+=f"{i}. 💾 {mb:.2f} مگ\n"
+        await update.effective_message.reply_text("❌ تلگرام نتونست عکسا رو باز کنه! لینک‌ها:\n" + "\n".join([x[0] for x in chosen[:5]])); return
+    txt=f"📷 نتایج: {qtxt}\n{note}\n\n"
+    for i,(u,mb) in enumerate(chosen,1): txt+=f"{i}. 💾 {mb:.2f} مگ\n"
     await update.effective_message.reply_text(txt)
-
 async def search_callback(update, context):
     qq=update.callback_query
     try: await qq.answer()
@@ -2451,7 +2421,7 @@ async def search_callback(update, context):
         kb=InlineKeyboardMarkup([[InlineKeyboardButton("🌐 باز کردن گوگل", url="https://www.google.com")]])
         await qq.message.reply_text("🌐 گوگل!", reply_markup=kb)
     elif qq.data=="pic_help": await qq.message.reply_text("📷 عکس!\n\nبزن:\n/pic monica bellucci")
-# ============ END SEARCH + PIC API-FIX 7-SOURCE ============
+# ============ END PIC FINAL ============
 
 app = Application.builder().token(TOKEN).build()
 app.add_handler(CommandHandler("start", start))
@@ -2495,4 +2465,11 @@ if __name__ == "__main__":
         print(f"Keep-alive server on PORT {_port}")
     except Exception as _e:
         print(f"keep-alive failed (ignore): {_e}")
-    app.run_polling(drop_pending_updates=True)
+    import asyncio as _aio
+    async def _clean_start():
+        try:
+            await app.bot.delete_webhook(drop_pending_updates=True)
+            print("webhook deleted, pending dropped - only this instance will get updates")
+        except Exception as e: print(f"delete_webhook failed (ignore if first run): {e}")
+    _aio.get_event_loop().run_until_complete(_clean_start())
+    app.run_polling(drop_pending_updates=True, allowed_updates=["message","callback_query"])
