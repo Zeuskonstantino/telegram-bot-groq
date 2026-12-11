@@ -2245,7 +2245,7 @@ async def vpninfo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("پیدا نکردم! با /vpnlist لیست رو ببین!")
 
 
-# ============ SEARCH + PIC MB 7-SOURCE - Shahrokh - never not-found if images exist ============
+# ============ SEARCH + PIC API-FIX 7-SOURCE - Shahrokh - never not-found if images exist ============
 import urllib.parse as _up
 def _clean_q(q: str) -> str:
     import re as _re2
@@ -2385,54 +2385,63 @@ def _fetch_pic_urls(qtxt):
         print(f"google total: {len(urls)}")
     except Exception as e: print(f"google failed: {e}")
     return urls[:50]
+
 async def _pic_mb_send(update, context, qtxt, lo, hi, label, target):
-    import requests as _rq, io as _io
-    from PIL import Image as _Img
+    import requests as _rq
     urls=_fetch_pic_urls(qtxt)
     if not urls:
-        await update.effective_message.reply_text(f"❌ هیچ منبعی جواب نداد استاد! اینترنت رندر رو چک کن و دوباره بزن:\n/pic {qtxt}"); return
-    all_items=[]; in_range=[]
+        await update.effective_message.reply_text(f"❌ هیچ منبعی جواب نداد استاد!\nدوباره بزن:\n/pic {qtxt}"); return
+    # NEW: دانلود نمی‌کنیم! فقط HEAD می‌زنیم تا حجم رو بفهمیم، ارسال رو خود تلگرام انجام میده
+    items=[]  # (url, w, h, mp, mb)
     for u in urls:
         try:
-            rr=_rq.get(u, headers={"User-Agent":"Mozilla/5.0"}, timeout=15)
-            if len(rr.content)<15000: continue
-            mb=len(rr.content)/1024/1024
-            if mb>15: continue
+            # 1) سایز از HEAD
+            mb=None
             try:
-                img=_Img.open(_io.BytesIO(rr.content)); w,h=img.size
-            except Exception: continue
-            if w<300 or h<300: continue
-            mp=w*h/1000000
-            item=(rr.content,w,h,mp,mb)
-            all_items.append(item)
-            if lo<=mb<=hi: in_range.append(item)
-            if len(all_items)>=20 and len(in_range)>=6: break
+                h=_rq.head(u, headers={"User-Agent":"Mozilla/5.0"}, timeout=8, allow_redirects=True)
+                cl=h.headers.get("Content-Length") or h.headers.get("content-length")
+                if cl: mb=int(cl)/1024/1024
+            except Exception: pass
+            # 2) اگه HEAD حجم نداد، یه GET سبک با Range بزن (فقط اول فایل) - دانلود کامل نمی‌کنیم
+            if mb is None:
+                try:
+                    r=_rq.get(u, headers={"User-Agent":"Mozilla/5.0","Range":"bytes=0-200000"}, timeout=8)
+                    if r.status_code in (200,206) and len(r.content)>15000:
+                        # حجم واقعی رو نمی‌دونیم، پس با همین مقدار تخمین می‌زنیم و ردش نمی‌کنیم
+                        mb=len(r.content)/1024/1024 + 0.5  # تخمین
+                except Exception: pass
+            if mb is None or mb<=0: continue
+            if mb>15: continue
+            # ابعاد رو از Openverse/Wikimedia نداریم، پس MP رو از حجم تخمین نمی‌زنیم - فقط حجم مهمه
+            items.append((u, 0, 0, 0.0, mb))
+            if len(items)>=30: break
         except Exception: continue
-    print(f"pic: urls={len(urls)} downloaded={len(all_items)} in_range={len(in_range)} target={target}")
-    if not all_items:
-        await update.effective_message.reply_text(f"❌ دانلود عکسا نشد استاد! دوباره بزن:\n/pic {qtxt}"); return
-    # KEY FIX: اگه دقیق پیدا نشد، نزدیک‌ترین رو بیار، نه «پیدا نشد»!
+    print(f"pic-api: urls={len(urls)} head_ok={len(items)} target={target}")
+    if not items:
+        await update.effective_message.reply_text(f"❌ سرور عکس‌ها حجم رو نداد استاد!\nراه حل: بزن «همه» تا بدون فیلتر حجم بیارم.\n/pic {qtxt}"); return
+    in_range=[x for x in items if lo<=x[4]<=hi]
     if in_range:
-        items=sorted(in_range, key=lambda x: abs(x[4]-target))[:10]
+        chosen=sorted(in_range, key=lambda x: abs(x[4]-target))[:10]
         note=f"💾 کیفیت (حجم): {label} ✅"
     else:
-        items=sorted(all_items, key=lambda x: abs(x[4]-target))[:10]
-        note=f"⚠️ دقیقاً {label} پیدا نشد! نزدیک‌ترین حجم‌ها رو آوردم (چون عکس‌ها دقیقاً اون حجم نیستن!)\n💾 نزدیک به: {label}"
-    from telegram import InputMediaPhoto as _IMP
-    media=[]
-    for i,(content,w,h,mp,mb) in enumerate(items):
-        cap=f"📷 {qtxt} - عکس {i+1}\n📐 سایز: {w}x{h}\n⭐ مگاپیکسل: {mp:.1f} MP\n💾 حجم (کیفیت): {mb:.2f} مگابایت"
-        media.append(_IMP(media=_io.BytesIO(content), caption=cap if i==0 else None))
-    try:
-        await update.effective_message.reply_media_group(media=media)
-    except Exception:
-        for content,w,h,mp,mb in items[:5]:
-            try: await update.effective_message.reply_photo(photo=_io.BytesIO(content), caption=f"📷 {qtxt}\n📐 {w}x{h}\n⭐ {mp:.1f} MP\n💾 {mb:.2f} مگ")
-            except Exception: continue
+        chosen=sorted(items, key=lambda x: abs(x[4]-target))[:10]
+        note=f"⚠️ دقیقاً {label} پیدا نشد! نزدیک‌ترین حجم‌ها رو آوردم!\n💾 نزدیک به: {label}"
+    # ارسال با URL - خود تلگرام دانلود می‌کنه، رندر دیگه درگیر دانلود نیست!
+    sent=0
+    for i,(u,w,h,mp,mb) in enumerate(chosen,1):
+        try:
+            await update.effective_message.reply_photo(photo=u, caption=f"📷 {qtxt} - عکس {i}\n💾 حجم (کیفیت): {mb:.2f} مگابایت\n🔍 منبع: {u[:60]}...")
+            sent+=1
+        except Exception as e:
+            print(f"send url failed {i}: {e}")
+            continue
+    if sent==0:
+        await update.effective_message.reply_text(f"❌ تلگرام هم نتونست عکسا رو باز کنه استاد!\nلینک‌ها رو می‌فرستم، خودت باز کن:\n" + "\n".join([x[0] for x in chosen[:5]])); return
     txt=f"📷 نتایج عکس برای: {qtxt}\n{note}\n\n"
-    for i,(content,w,h,mp,mb) in enumerate(items,1):
-        txt+=f"{i}. 📐 {w}x{h} | ⭐ {mp:.1f} MP | 💾 {mb:.2f} مگ\n"
+    for i,(u,w,h,mp,mb) in enumerate(chosen,1):
+        txt+=f"{i}. 💾 {mb:.2f} مگ\n"
     await update.effective_message.reply_text(txt)
+
 async def search_callback(update, context):
     qq=update.callback_query
     try: await qq.answer()
@@ -2442,7 +2451,7 @@ async def search_callback(update, context):
         kb=InlineKeyboardMarkup([[InlineKeyboardButton("🌐 باز کردن گوگل", url="https://www.google.com")]])
         await qq.message.reply_text("🌐 گوگل!", reply_markup=kb)
     elif qq.data=="pic_help": await qq.message.reply_text("📷 عکس!\n\nبزن:\n/pic monica bellucci")
-# ============ END SEARCH + PIC MB 7-SOURCE ============
+# ============ END SEARCH + PIC API-FIX 7-SOURCE ============
 
 app = Application.builder().token(TOKEN).build()
 app.add_handler(CommandHandler("start", start))
