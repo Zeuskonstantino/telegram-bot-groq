@@ -1,4 +1,20 @@
 import os, threading, asyncio, re, requests, base64, time, hashlib
+# ===== پورت رندر رو همین اول باز کن! (قبل از هر چیزی - اگه این دیر بشه رندر Port timeout میده!) =====
+def _start_keepalive_early():
+    try:
+        import http.server as _hs, socketserver as _ss
+        _port = int(os.environ.get("PORT", 10000))
+        class _H(_hs.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200); self.send_header("Content-Type","text/plain"); self.end_headers(); self.wfile.write(b"Shahrokh Bot is alive!")
+            def log_message(self, *a): pass
+        _ss.TCPServer.allow_reuse_address = True
+        _srv = _ss.TCPServer(("0.0.0.0", _port), _H)
+        threading.Thread(target=_srv.serve_forever, daemon=True).start()
+        print(f"KEEP-ALIVE EARLY on PORT {_port}", flush=True)
+    except Exception as _e:
+        print(f"keep-alive early failed: {_e}", flush=True)
+_start_keepalive_early()
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from bs4 import BeautifulSoup
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -6,7 +22,11 @@ from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQu
 from groq import Groq
 
 TOKEN = os.getenv("TELEGRAM_TOKEN")
-client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+try:
+    client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+except Exception as _e:
+    print(f"Groq client init failed (will retry per-request): {_e}", flush=True)
+    client = None
 ALLOWED_USER_ID = 116430854
 VT_API_KEY = os.getenv("VT_API_KEY", "")
 def vt_headers():
@@ -2753,5 +2773,5 @@ if __name__ == "__main__":
             try: await _orig_post_init(a)
             except Exception as e: print(f"orig post_init failed: {e}")
     app.post_init = _post_init_fixed
-    print("starting polling (single clean run_polling)...")
+    print("starting polling (single clean run_polling)...", flush=True)
     app.run_polling(drop_pending_updates=True, allowed_updates=["message","callback_query"])
