@@ -1096,20 +1096,20 @@ async def process_text(text, update, context):
                   f"🔗 لینک رو گرفتم!\n\n{_media}\n\nچی میخوای استاد؟ 👇",
                   reply_markup=media_keyboard())
               return
-        # کانفیگ VPN رو اول از همه چک کن! (چون IP و عدد دارن و نباید با قیمت ارز قاطی بشن!)
+                # کانفیگ VPN رو اول از همه چک کن!
         if any(k in (text or '').lower() for k in ['vless://', 'vmess://', 'trojan://', 'ss://', 'hysteria2://', 'tuic://', 'wireguard://', 'socks5://', 'socks://']):
             vpn_res = analyze_vpn_configs(text)
             if vpn_res:
                 await update.message.reply_text("دارم کانفیگ رو تحلیل میکنم... 🔐🔍")
                 await send_long(update.message, vpn_res, reply_markup=get_keyboard())
-                # اگه سوال هم پرسیده بود، با هوش مصنوعی هم جواب بده
                 if any(k in text for k in ['؟', '?', 'چطور', 'چگونه', 'چیه', 'چیست', 'نصب', 'تنظیم', 'راهنما', 'توضیح']):
                     try:
                         msgs = [{"role": "system", "content": VPN_EXPERT_PROMPT}, {"role": "user", "content": f"این کانفیگ رو تحلیل کردم:\n{vpn_res}\n\nسوال کاربر: {text}\nقدم به قدم راهنماییش کن"}]
                         resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=msgs)
                         await send_long(update.message, resp.choices[0].message.content, reply_markup=get_keyboard())
-                    except Exception as e: print(f"VPN AI error: {e}")
-                    return
+                    except Exception as e:
+                        print(f"VPN AI error: {e}")
+                return
                     
         # پل‌های تور رو اول از همه چک کن! چون IP و عدد دارن و نباید با قیمت ارز / تبدیل تومان قاطی بشن!
         if 'obfs4' in (text or '').lower() or 'snowflake' in (text or '').lower() or 'webtunnel' in (text or '').lower():
