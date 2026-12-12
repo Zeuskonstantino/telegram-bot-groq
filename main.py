@@ -1573,60 +1573,6 @@ def _run_ytdlp(url: str, mode: str, outdir: str):
             print(f"Cobalt fallback failed: {ce}")
     raise last_err or RuntimeError("دانلود نشد!")
 
-async def handle_media_download(update, context, mode: str):
-    try:
-        q=update.callback_query
-        await q.answer("YouTube download OFF")
-        await q.message.reply_text("📵 دانلود یوتیوب خاموشه استاد! برگشتیم به تنظیمات اولیه ✅", reply_markup=get_keyboard())
-    except Exception: pass
-    return
-async def handle_media_download_DISABLED(update, context, mode: str):
-    q = update.callback_query
-    url = context.user_data.get("last_media_url")
-    if not url:
-        await q.edit_message_text("❌ لینک پیدا نشد! دوباره لینک رو بفرست."); return
-    label = {"dl_mp3": "🎵 MP3 320", "dl_1080": "🎬 Video 1080", "dl_1440": "🎬 Video 1440"}[mode]
-    try: await q.edit_message_text(f"⏳ دارم دانلود می‌کنم... {label}\n🔗 {url}\n\n(ممکنه ۳۰ ثانیه تا ۲ دقیقه طول بکشه، صبر کن!)")
-    except: pass
-    import tempfile
-    tmpdir = tempfile.mkdtemp(prefix="media_")
-    try:
-        loop = asyncio.get_running_loop()
-        fpath, title = await loop.run_in_executor(None, _run_ytdlp, url, mode, tmpdir)
-        size = os.path.getsize(fpath)
-        size_mb = size / 1024 / 1024
-        safe_title = re.sub(r'[^\w\s\-\.]', '', title)[:80] or "media"
-        if size_mb > 49.5:
-            await q.message.reply_text(f"⚠️ فایل خیلی بزرگه: {size_mb:.1f} مگ!\nتلگرام بیشتر از ۵۰ مگ نمی‌فرسته!\n\n💡 راه‌حل:\n• برای ویدیوهای طولانی، MP3 320 رو بزن (خیلی کوچیک‌تره!)\n• یا 1080 رو به جای 1440 امتحان کن!\n\n🏷 {safe_title}")
-            return
-        cap = f"✅ آماده‌ست استاد!\n\n🏷 {safe_title}\n{label} | 📦 {size_mb:.1f} مگ\n\n👀 برای تماشا: روی Play بزن!\n⬇️ برای دانلود: روی ۳ نقطه → Save بزن!"
-        # ارسال: ویدیو = قابل تماشا + دانلود، صدا = قابل گوش دادن + دانلود
-        with open(fpath, "rb") as f:
-            if mode == "dl_mp3":
-                await q.message.reply_audio(audio=f, caption=cap, title=safe_title, performer="Shahrokh Bot")
-            else:
-                await q.message.reply_video(video=f, caption=cap, supports_streaming=True)
-        await q.message.reply_text("✅ فرستادم! هم می‌تونی تماشا / گوش کنی، هم دانلود کنی! 🎉", reply_markup=get_keyboard())
-    except Exception as e:
-        err = str(e)
-        if "Private" in err or "Login required" in err or "login" in err.lower():
-            msg = "❌ این پست خصوصیه یا نیاز به لاگین داره!\nپیج‌های عمومی رو بفرست، اونا اوکی‌ان!"
-        elif "Sign in to confirm" in err or "not a bot" in err or "cookies" in err.lower():
-            msg = "❌ یوتیوب IP رندر رو بلاک کرده! (yt-dlp + Piped + Invidious + Cobalt رو امتحان کردم!)\n\n💡 راه قطعی: فایل cookies.txt یوتیوب رو بذار توی گیت‌هاب!\n(توی مرورگرت با اکانت گوگل لاگین کن، با افزونه Get cookies.txt Locally خروجی بگیر، فایل رو بذار کنار main.py)\n\n❌ یوتیوب گفت: مطمئن نیستم ربات نیستی! (IP رندر رو بلاک کرده!)\n\n💡 راه‌حل:\n1️⃣ 5 دقیقه صبر کن، دوباره همون لینک رو بفرست (گاهی خودش درست میشه!)\n2️⃣ یه لینک دیگه از همون آهنگ بفرست!\n3️⃣ اگه بازم نشد، بگو کوکی یوتیوب رو به ربات اضافه کنم (با یه فایل cookies.txt)!"
-        elif "Video unavailable" in err or "removed" in err.lower():
-            msg = "❌ این ویدیو پاک شده یا در دسترس نیست!"
-        elif "ffmpeg" in err.lower() or "ffprobe" in err.lower():
-            msg = "❌ تبدیل MP3 نیاز به ffmpeg داره که روی رندر نصب نیست! دوباره 1080 رو امتحان کن، یا بگو نصبش کنم!"
-        elif "Unsupported URL" in err or "No video" in err or "Unable to extract" in err:
-            msg = "❌ این لینک ویدیو / صدا نداشت!\n\nاین سایت توی لیست yt-dlp نبود یا فقط عکس/متن بود!\n💡 لینک ویدیو (یوتیوب، اینستا، فیسبوک، تیک‌تاک، آپارات، توییتر، توییچ، ویمو و ...) رو بفرست!"
-        else:
-            msg = f"❌ دانلود نشد!\nخطا: {err[:400]}\n\n💡 دوباره امتحان کن، یا یه لینک دیگه بفرست!"
-        try: await q.message.reply_text(msg, reply_markup=get_keyboard())
-        except: await q.edit_message_text(msg)
-    finally:
-        try:
-            import shutil as _sh; _sh.rmtree(tmpdir, ignore_errors=True)
-        except: pass
 
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
