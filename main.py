@@ -1088,15 +1088,24 @@ def clean_ai_text(t):
 
 
 async def process_text(text, update, context):
-       try:
-          _media = is_media_url(text or "")
-          if _media:
-              context.user_data["last_media_url"] = _media
-              await update.message.reply_text(
-                  f"🔗 لینک رو گرفتم!\n\n{_media}\n\nچی میخوای استاد؟ 👇",
-                  reply_markup=media_keyboard())
-              return
-                # کانفیگ VPN رو اول از همه چک کن!
+    try:
+        _media = is_media_url(text or "")
+        if _media:
+            context.user_data["last_media_url"] = _media
+            await update.message.reply_text(
+                f"🔗 لینک رو گرفتم!\n\n{_media}\n\nچی میخوای استاد؟ 👇",
+                reply_markup=media_keyboard())
+            return
+
+        # پلهای تور رو اول از همه چک کن!
+        if 'obfs4' in (text or '').lower() or 'snowflake' in (text or '').lower() or 'webtunnel' in (text or '').lower():
+            bridge_res = analyze_tor_bridges(text)
+            if bridge_res:
+                await update.message.reply_text("دارم پلها رو تحلیل میکنم... 🌉🔍")
+                await send_long(update.message, bridge_res, reply_markup=get_keyboard())
+                return
+
+        # کانفیگ VPN رو چک کن!
         if any(k in (text or '').lower() for k in ['vless://', 'vmess://', 'trojan://', 'ss://', 'hysteria2://', 'tuic://', 'wireguard://', 'socks5://', 'socks://']):
             vpn_res = analyze_vpn_configs(text)
             if vpn_res:
@@ -1110,14 +1119,7 @@ async def process_text(text, update, context):
                     except Exception as e:
                         print(f"VPN AI error: {e}")
                 return
-                    
-        # پل‌های تور رو اول از همه چک کن! چون IP و عدد دارن و نباید با قیمت ارز / تبدیل تومان قاطی بشن!
-        if 'obfs4' in (text or '').lower() or 'snowflake' in (text or '').lower() or 'webtunnel' in (text or '').lower():
-            bridge_res = analyze_tor_bridges(text)
-            if bridge_res:
-                await update.message.reply_text("دارم پل‌ها رو تحلیل می‌کنم... 🌉🔍")
-                await send_long(update.message, bridge_res, reply_markup=get_keyboard())
-                return
+
         urls = re.findall(r'https?://[^\s]+', text)
         extra = ""
         is_analyze = any(k in text for k in ["تحلیل", "آنالیز", "بررسی", "analyze", "تحلیل کن"])
@@ -1130,8 +1132,7 @@ async def process_text(text, update, context):
                 await send_long(update.message, music_result, reply_markup=get_keyboard())
                 return
 
-        # ساخت QR از متن / لینک + تبدیل به لینک قابل ارسال
-        # مثال: qr بساز https://google.com  یا  ساخت qr سلام
+        # ساخت QR
         low = text.lower().strip()
         make_triggers = ["qr بساز", "ساخت qr", "ساختن qr", "qr درست کن", "درست کن qr", "qr بفرست", "کد qr بساز", "بساز qr", "make qr", "create qr", "qr code بساز"]
         if any(low.startswith(t) for t in make_triggers) or low in ["qr بساز", "ساخت qr"]:
@@ -1141,28 +1142,29 @@ async def process_text(text, update, context):
                     target = text.strip()[len(t):].strip(" :\n-")
                     break
             if not target:
-                await update.message.reply_text("چی رو به QR تبدیل کنم؟\n\nمثال:\n• `qr بساز https://google.com`\n• `qr بساز سلام شاهرخ`\n\nبعدش هم عکس QR رو می‌فرستم هم لینکش رو!")
+                await update.message.reply_text("چی رو به QR تبدیل کنم؟\n\nمثال:\n• `qr بساز https://google.com`\n• `qr بساز سلام شاهرخ`")
                 return
-            await update.message.reply_text("دارم QR می‌سازم... 📷✨")
+            await update.message.reply_text("دارم QR میسازم... 📷✨")
             img_bytes = make_qr_image_bytes(target)
             share = make_qr_share_link(target)
-            caption = f"✅ QR ساخته شد!\n\n📄 متن داخلش:\n{target}\n\n🔄 لینک QR برای ارسال:\n{share}\n\n👉 این لینک رو برای هرکی بفرستی، QR رو می‌بینه!"
+            caption = f"✅ QR ساخته شد!\n\n📄 متن داخلش:\n{target}\n\n🔄 لینک QR برای ارسال:\n{share}"
             if img_bytes:
                 await update.message.reply_photo(photo=img_bytes, caption=caption)
             else:
                 await update.message.reply_text(caption)
             return
-        # QR از روی لینک عکس: اگه گفت "QR" یا لینک عکس فرستاد
+
         if urls and any(k in text for k in ["qr", "کیو آر", "کیوآر", "اسکن", "بارکد"]):
-            await update.message.reply_text("دارم QR رو می‌خونم... 📷🔍")
+            await update.message.reply_text("دارم QR رو میخونم... 📷🔍")
             for u in urls:
                 results = decode_qr_from_url(u)
                 if results:
                     for d in results:
                         await send_long(update.message, format_qr_result(d), reply_markup=get_keyboard())
                     return
-            await update.message.reply_text("❌ توی این لینک QR پیدا نکردم!\nعکس رو مستقیم بفرست (بدون فشرده‌سازی) یا مطمئن شو لینک عکس باشه (jpg/png).")
+            await update.message.reply_text("❌ توی این لینک QR پیدا نکردم!")
             return
+
         if urls:
             if not is_music:
                 await update.message.reply_text("لینک رو گرفتم! دارم با VirusTotal اسکن میکنم... 🔍🦠\nممکنه ۳۰ ثانیه طول بکشه...")
@@ -1173,28 +1175,29 @@ async def process_text(text, update, context):
                         vt_res = vt_res + f"\n\n---\n\n{file_res}"
                 await send_long(update.message, vt_res, reply_markup=get_keyboard())
                 text_no_url = re.sub(r'https?://\S+', '', text).strip()
-                is_question = any(k in text for k in ["?", "؟", "چطور", "چگونه", "چیه", "چیست", "نصب کنم", "نصبش کنم", "راهنمایی", "کمک", "تحلیل", "بررسی", "توضیح بده", "آموزش"])
+                is_question = any(k in text for k in ["?", "؟", "چطور", "چگونه", "چیه", "چیست", "نصب کنم", "راهنمایی", "کمک", "تحلیل", "بررسی", "توضیح بده", "آموزش"])
                 if not is_analyze and not is_question and len(text_no_url) < 120:
                     return
             await update.message.reply_text("صبر کن دارم لینک رو میخونم... ⏳🔍")
             page_text = fetch_url_text(urls[0])
             if is_analyze:
-                extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nدستور: این سایت رو با دستورالعمل تحلیلگر تحلیل کن. اگه آهنگه، اسم آهنگ و خواننده رو پیدا کن. اگه لینک دانلود داره، نشونش بده."
+                extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nدستور: این سایت رو تحلیل کن."
                 messages = [{"role": "system", "content": ANALYZE_PROMPT}, {"role": "user", "content": extra}]
                 resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages)
                 ans = resp.choices[0].message.content
                 history = get_history(context)
                 history.append({"role": "user", "content": text})
                 history.append({"role": "assistant", "content": ans})
-                context.user_data["last_q"] = text; context.user_data["last_a"] = ans
+                context.user_data["last_q"] = text
+                context.user_data["last_a"] = ans
                 await send_long(update.message, ans, reply_markup=get_keyboard())
                 return
             elif is_music:
                 music_result = search_music(page_text[:200])
                 if music_result:
-                    await send_long(update.message, music_result + f"\n\n📄 **اطلاعات صفحه:**\n{page_text[:1000]}", reply_markup=get_keyboard())
+                    await send_long(update.message, music_result, reply_markup=get_keyboard())
                     return
-                extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nدستور: این لینک آهنگ / فایله. اسم آهنگ، خواننده، و لینک دانلودش رو پیدا کن و به شاهرخ بده."
+                extra = f"\n\n[متن داخل سایت {urls[0]}]:\n{page_text}\n\nدستور: این لینک آهنگ / فایله."
                 messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": extra}]
                 resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages)
                 ans = resp.choices[0].message.content
@@ -1208,16 +1211,18 @@ async def process_text(text, update, context):
             if conv2:
                 await send_long(update.message, conv2, reply_markup=get_keyboard())
                 return
-        # ارز زنده: اول چک کن! (اگه پل تور باشه، اصلا اینجا نمی‌رسیم - بالا برگشته!)\n        if "obfs4" in text.lower():\n            pass\n        # ارز زنده: اول چک کن! چون "تومان به دلار" هم تومان داره و نباید بره توی مبدل تومان<->ریال!
+
         fx_res = fx_convert_text(text)
         if fx_res:
             await send_long(update.message, fx_res, reply_markup=get_keyboard())
             return
+
         if any(k in text for k in ["تومان", "تومن", "ریال"]) and re.search(r'[\d۰-۹]', text):
             conv = convert_currency(text)
             if conv:
                 await send_long(update.message, conv, reply_markup=get_keyboard())
                 return
+
         is_think = any(k in text for k in ["عمیق فکر کن", "متفکر", "عمیق فکر", "فلسفه", "فلسفی", "منطق", "مغالطه", "تحلیل عمیق", "از دو طرف", "از 2 طرف", "دو طرفه"])
         is_debate = any(k in text for k in ["از دو طرف", "از 2 طرف", "دو طرفه", "موافق و مخالف", "دعوا", "بحث کن"])
         if is_think or is_debate:
@@ -1228,26 +1233,31 @@ async def process_text(text, update, context):
             history = get_history(context)
             history.append({"role": "user", "content": text})
             history.append({"role": "assistant", "content": ans})
-            context.user_data["last_q"] = text; context.user_data["last_a"] = ans
+            context.user_data["last_q"] = text
+            context.user_data["last_a"] = ans
             await send_long(update.message, ans, reply_markup=get_keyboard())
             return
+
         history = get_history(context)
         history.append({"role": "user", "content": text + extra})
-        if len(history) > 20: history = history[-20:]
+        if len(history) > 20:
+            history = history[-20:]
         context.user_data["history"] = history
         use_history = history[-6:] if urls else history
         messages = [{"role": "system", "content": SYSTEM_PROMPT}] + use_history
         resp = client.chat.completions.create(model="openai/gpt-oss-20b", messages=messages)
         ans = resp.choices[0].message.content
         history.append({"role": "assistant", "content": ans})
-        context.user_data["last_q"] = text; context.user_data["last_a"] = ans
+        context.user_data["last_q"] = text
+        context.user_data["last_a"] = ans
         await send_long(update.message, ans, reply_markup=get_keyboard())
     except Exception as e:
         err = str(e)
         if "413" in err or "too large" in err.lower() or "tokens" in err.lower():
-            await update.message.reply_text("⚠️ متن صفحه خیلی بزرگ بود و Groq قبول نکرد! ولی نگران نباش - اسکن VirusTotal که بالا انجام شد معتبره! ✅")
+            await update.message.reply_text("⚠ متن صفحه خیلی بزرگ بود و Groq قبول نکرد! ولی اسکن VirusTotal که بالا انجام شد معتبره! ✅")
         else:
             await update.message.reply_text(f"خطا: {e}")
+
 
 
 # ===== دانلودر مدیا (یوتیوب / اینستا / تیک‌تاک) - نسخه 1506 =====
