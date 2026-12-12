@@ -20,7 +20,7 @@ from bs4 import BeautifulSoup
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
 from groq import Groq
-from downloader_new import register_downloader
+from downloader_new import is_media_url, media_keyboard, handle_media_download
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 try:
     client = Groq(api_key=os.getenv("GROQ_API_KEY"))
@@ -2794,7 +2794,6 @@ app.add_handler(CommandHandler("vpn", vpninfo_cmd))
 app.add_handler(CommandHandler("search", search_cmd))
 app.add_handler(CommandHandler("google", google_cmd))
 app.add_handler(CommandHandler("pic", pic_cmd))
-register_downloader(app)
 app.add_handler(MessageHandler(filters.Document.ALL, document_handler))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 app.add_handler(MessageHandler(filters.VOICE, voice_handler))
